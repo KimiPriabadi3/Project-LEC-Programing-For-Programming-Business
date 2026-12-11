@@ -249,7 +249,7 @@ $q_filter_list = mysqli_query($conn, "SELECT * FROM metric_types ORDER BY metric
                         <div class="form-group">
                             <label for="metric_id">Jenis Metrik</label>
                             <select id="metric_id" name="metric_id" required>
-                                <option value="">-- Pilih Metrik --</option>
+                                <option value="">Pilih Metrik</option>
                                 <?php while ($op = mysqli_fetch_assoc($q_opsi_metrik)): ?>
                                     <option value="<?= $op['metric_id'] ?>" <?= $metric_id_input == $op['metric_id'] ? 'selected' : '' ?>>
                                         <?= htmlspecialchars($op['nama_metrik']) ?> (<?= htmlspecialchars($op['satuan']) ?>)

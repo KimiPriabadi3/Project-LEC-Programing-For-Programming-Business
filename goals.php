@@ -136,7 +136,7 @@ $q_goals = mysqli_query(
                         <div class="form-group">
                             <label for="metric_id">Metrik Acuan</label>
                             <select id="metric_id" name="metric_id" required>
-                                <option value="">-- Pilih Metrik --</option>
+                                <option value="">Pilih Metrik</option>
                                 <?php while ($m = mysqli_fetch_assoc($q_metrik)): ?>
                                     <option value="<?= $m['metric_id'] ?>" <?= $metric_input == $m['metric_id'] ? 'selected' : '' ?>>
                                         <?= htmlspecialchars($m['nama_metrik']) ?> (<?= htmlspecialchars($m['satuan']) ?>)

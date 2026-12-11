@@ -146,7 +146,7 @@ $q_ranges = mysqli_query(
                         <div class="form-group">
                             <label for="metric_id">Metrik Kesehatan</label>
                             <select id="metric_id" name="metric_id" required>
-                                <option value="">-- Pilih Metrik --</option>
+                                <option value="">Pilih Metrik</option>
                                 <?php while ($m = mysqli_fetch_assoc($q_metrik)): ?>
                                     <option value="<?= $m['metric_id'] ?>" <?= ($edit_data && $edit_data['metric_id'] == $m['metric_id']) ? 'selected' : '' ?>>
                                         <?= htmlspecialchars($m['nama_metrik']) ?> (<?= htmlspecialchars($m['satuan']) ?>)
