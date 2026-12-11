@@ -7,6 +7,7 @@ if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
     exit;
 }
 
+$admin_id = (int) $_SESSION['user_id'];
 $errors = [];
 $sukses = '';
 
@@ -14,63 +15,61 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $aksi = $_POST['aksi'] ?? '';
 
     if ($aksi === 'hapus') {
-        $rid = (int) ($_POST['reference_id'] ?? 0);
-        $stmt = mysqli_prepare($conn, "DELETE FROM health_references WHERE reference_id = ?");
+        $rid = (int) ($_POST['range_id'] ?? 0);
+        $stmt = mysqli_prepare($conn, "DELETE FROM reference_ranges WHERE range_id = ?");
         mysqli_stmt_bind_param($stmt, "i", $rid);
         if (mysqli_stmt_execute($stmt)) {
             $sukses = "Aturan standar referensi berhasil dihapus.";
         }
         mysqli_stmt_close($stmt);
     } elseif ($aksi === 'tambah' || $aksi === 'ubah') {
-        $metrik = $_POST['jenis_metrik'] ?? '';
+        $metric_id = (int) ($_POST['metric_id'] ?? 0);
         $jk = $_POST['jenis_kelamin'] ?? 'Semua';
-        $usia_min = (int) ($_POST['usia_minimal'] ?? 18);
-        $usia_max = (int) ($_POST['usia_maksimal'] ?? 100);
-        $bawah = trim($_POST['batas_bawah'] ?? '');
-        $atas = trim($_POST['batas_atas'] ?? '');
-        $satuan = trim($_POST['satuan'] ?? '');
-        $sumber = trim($_POST['sumber_referensi'] ?? '');
+        $usia_min = (int) ($_POST['usia_min'] ?? 18);
+        $usia_maks = (int) ($_POST['usia_maks'] ?? 120);
+        $min_raw = trim($_POST['nilai_min'] ?? '');
+        $max_raw = trim($_POST['nilai_maks'] ?? '');
+        $sumber = trim($_POST['sumber'] ?? '');
 
-        $metrik_valid = ['berat_badan', 'imt', 'tekanan_sistolik', 'tekanan_diastolik', 'gula_darah', 'durasi_tidur', 'konsumsi_air'];
-        if (!in_array($metrik, $metrik_valid)) {
-            $errors[] = "Pilih jenis metrik kesehatan yang valid.";
+        if ($metric_id <= 0) {
+            $errors[] = "Pilih jenis metrik kesehatan.";
         }
         if (!in_array($jk, ['Semua', 'L', 'P'])) {
             $errors[] = "Pilih kelompok jenis kelamin yang valid.";
         }
-        if ($usia_min < 0 || $usia_max < $usia_min) {
+        if ($usia_min < 0 || $usia_maks < $usia_min) {
             $errors[] = "Rentang usia minimal dan maksimal tidak valid.";
         }
-        if ($bawah === '' || $atas === '' || !is_numeric($bawah) || !is_numeric($atas) || (float) $bawah >= (float) $atas) {
-            $errors[] = "Batas bawah harus lebih kecil daripada batas atas.";
+        if ($min_raw === '' || $max_raw === '' || !is_numeric($min_raw) || !is_numeric($max_raw) || (float) $min_raw >= (float) $max_raw) {
+            $errors[] = "Nilai minimal harus lebih kecil daripada nilai maksimal.";
         }
-        if ($satuan === '' || $sumber === '') {
-            $errors[] = "Satuan dan sumber referensi wajib diisi.";
+        if ($sumber === '') {
+            $errors[] = "Sumber referensi wajib diisi.";
         }
 
         if (empty($errors)) {
-            $bawah_f = (float) $bawah;
-            $atas_f = (float) $atas;
+            $min_f = (float) $min_raw;
+            $max_f = (float) $max_raw;
 
             if ($aksi === 'tambah') {
                 $stmt = mysqli_prepare(
                     $conn,
-                    "INSERT INTO health_references (jenis_metrik, jenis_kelamin, usia_minimal, usia_maksimal, batas_bawah, batas_atas, satuan, sumber_referensi)
+                    "INSERT INTO reference_ranges (metric_id, usia_min, usia_maks, jenis_kelamin, nilai_min, nilai_maks, sumber, updated_by)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
                 );
-                mysqli_stmt_bind_param($stmt, "ssiiddss", $metrik, $jk, $usia_min, $usia_max, $bawah_f, $atas_f, $satuan, $sumber);
+                mysqli_stmt_bind_param($stmt, "iiisddsi", $metric_id, $usia_min, $usia_maks, $jk, $min_f, $max_f, $sumber, $admin_id);
                 if (mysqli_stmt_execute($stmt)) {
                     $sukses = "Standar referensi kesehatan baru berhasil ditambahkan.";
                 }
                 mysqli_stmt_close($stmt);
             } else {
-                $rid = (int) ($_POST['reference_id'] ?? 0);
+                $rid = (int) ($_POST['range_id'] ?? 0);
                 $stmt = mysqli_prepare(
                     $conn,
-                    "UPDATE health_references SET jenis_metrik=?, jenis_kelamin=?, usia_minimal=?, usia_maksimal=?, batas_bawah=?, batas_atas=?, satuan=?, sumber_referensi=?
-                     WHERE reference_id=?"
+                    "UPDATE reference_ranges SET metric_id=?, usia_min=?, usia_maks=?, jenis_kelamin=?, nilai_min=?, nilai_maks=?, sumber=?, updated_by=?
+                     WHERE range_id=?"
                 );
-                mysqli_stmt_bind_param($stmt, "ssiiddssi", $metrik, $jk, $usia_min, $usia_max, $bawah_f, $atas_f, $satuan, $sumber, $rid);
+                mysqli_stmt_bind_param($stmt, "iiisddsii", $metric_id, $usia_min, $usia_maks, $jk, $min_f, $max_f, $sumber, $admin_id, $rid);
                 if (mysqli_stmt_execute($stmt)) {
                     $sukses = "Perubahan standar referensi berhasil disimpan.";
                 }
@@ -83,14 +82,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $edit_ref = null;
 if (isset($_GET['edit'])) {
     $eid = (int) $_GET['edit'];
-    $stmt_e = mysqli_prepare($conn, "SELECT * FROM health_references WHERE reference_id = ?");
+    $stmt_e = mysqli_prepare($conn, "SELECT * FROM reference_ranges WHERE range_id = ?");
     mysqli_stmt_bind_param($stmt_e, "i", $eid);
     mysqli_stmt_execute($stmt_e);
     $edit_ref = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt_e));
     mysqli_stmt_close($stmt_e);
 }
 
-$q_refs = mysqli_query($conn, "SELECT * FROM health_references ORDER BY jenis_metrik ASC, usia_minimal ASC");
+$q_metrics = mysqli_query($conn, "SELECT * FROM metric_types ORDER BY metric_id ASC");
+$daftar_metrik = [];
+while ($m = mysqli_fetch_assoc($q_metrics)) {
+    $daftar_metrik[] = $m;
+}
+
+$q_refs = mysqli_query(
+    $conn,
+    "SELECT rr.*, mt.nama_metrik, mt.satuan, u.nama_lengkap AS admin_nama
+     FROM reference_ranges rr
+     JOIN metric_types mt ON rr.metric_id = mt.metric_id
+     LEFT JOIN users u ON rr.updated_by = u.user_id
+     ORDER BY mt.metric_id ASC, rr.usia_min ASC"
+);
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -139,26 +151,18 @@ $q_refs = mysqli_query($conn, "SELECT * FROM health_references ORDER BY jenis_me
                 <form method="POST" action="admin_references.php" class="space-y-4">
                     <input type="hidden" name="aksi" value="<?= $edit_ref ? 'ubah' : 'tambah' ?>">
                     <?php if ($edit_ref): ?>
-                        <input type="hidden" name="reference_id" value="<?= (int) $edit_ref['reference_id'] ?>">
+                        <input type="hidden" name="range_id" value="<?= (int) $edit_ref['range_id'] ?>">
                     <?php endif; ?>
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                         <div>
                             <label class="block text-xs font-semibold text-slate-700 mb-1.5">Jenis Metrik</label>
-                            <select name="jenis_metrik" class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
-                                <?php
-                                $opsi_m = [
-                                    'imt' => 'Indeks Massa Tubuh (IMT)',
-                                    'berat_badan' => 'Berat Badan',
-                                    'tekanan_sistolik' => 'Tekanan Sistolik',
-                                    'tekanan_diastolik' => 'Tekanan Diastolik',
-                                    'gula_darah' => 'Gula Darah Sewaktu',
-                                    'durasi_tidur' => 'Durasi Tidur',
-                                    'konsumsi_air' => 'Konsumsi Air',
-                                ];
-                                foreach ($opsi_m as $k => $v):
-                                ?>
-                                    <option value="<?= $k ?>" <?= ($edit_ref['jenis_metrik'] ?? '') === $k ? 'selected' : '' ?>><?= $v ?></option>
+                            <select name="metric_id" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
+                                <option value="">Pilih metrik</option>
+                                <?php foreach ($daftar_metrik as $m): ?>
+                                    <option value="<?= (int) $m['metric_id'] ?>" <?= ((int) ($edit_ref['metric_id'] ?? 0) === (int) $m['metric_id']) ? 'selected' : '' ?>>
+                                        <?= htmlspecialchars($m['nama_metrik']) ?> (<?= htmlspecialchars($m['satuan']) ?>)
+                                    </option>
                                 <?php endforeach; ?>
                             </select>
                         </div>
@@ -174,32 +178,27 @@ $q_refs = mysqli_query($conn, "SELECT * FROM health_references ORDER BY jenis_me
 
                         <div>
                             <label class="block text-xs font-semibold text-slate-700 mb-1.5">Usia Minimal (th)</label>
-                            <input type="number" name="usia_minimal" value="<?= htmlspecialchars($edit_ref['usia_minimal'] ?? '18') ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
+                            <input type="number" name="usia_min" value="<?= htmlspecialchars($edit_ref['usia_min'] ?? '18') ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
                         </div>
 
                         <div>
                             <label class="block text-xs font-semibold text-slate-700 mb-1.5">Usia Maksimal (th)</label>
-                            <input type="number" name="usia_maksimal" value="<?= htmlspecialchars($edit_ref['usia_maksimal'] ?? '100') ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
+                            <input type="number" name="usia_maks" value="<?= htmlspecialchars($edit_ref['usia_maks'] ?? '120') ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
                         </div>
 
                         <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Batas Bawah Normal</label>
-                            <input type="number" step="0.01" name="batas_bawah" placeholder="Contoh: 18.5" value="<?= htmlspecialchars($edit_ref['batas_bawah'] ?? '') ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Nilai Minimal Normal</label>
+                            <input type="number" step="0.01" name="nilai_min" placeholder="Contoh: 18.50" value="<?= htmlspecialchars($edit_ref['nilai_min'] ?? '') ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
                         </div>
 
                         <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Batas Atas Normal</label>
-                            <input type="number" step="0.01" name="batas_atas" placeholder="Contoh: 25.0" value="<?= htmlspecialchars($edit_ref['batas_atas'] ?? '') ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Nilai Maksimal Normal</label>
+                            <input type="number" step="0.01" name="nilai_maks" placeholder="Contoh: 22.90" value="<?= htmlspecialchars($edit_ref['nilai_maks'] ?? '') ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
                         </div>
 
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Satuan</label>
-                            <input type="text" name="satuan" placeholder="kg/m², mmHg, mg/dL" value="<?= htmlspecialchars($edit_ref['satuan'] ?? '') ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
-                        </div>
-
-                        <div>
+                        <div class="sm:col-span-2">
                             <label class="block text-xs font-semibold text-slate-700 mb-1.5">Sumber Referensi</label>
-                            <input type="text" name="sumber_referensi" placeholder="Contoh: WHO / Kemenkes RI" value="<?= htmlspecialchars($edit_ref['sumber_referensi'] ?? '') ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
+                            <input type="text" name="sumber" placeholder="Contoh: WHO Asia-Pacific / Kemenkes RI" value="<?= htmlspecialchars($edit_ref['sumber'] ?? '') ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
                         </div>
                     </div>
 
@@ -229,19 +228,19 @@ $q_refs = mysqli_query($conn, "SELECT * FROM health_references ORDER BY jenis_me
                         <tbody class="divide-y divide-slate-100 text-sm">
                             <?php while ($r = mysqli_fetch_assoc($q_refs)): ?>
                                 <tr class="hover:bg-slate-50/80 transition-colors">
-                                    <td class="py-3.5 px-3 font-semibold text-slate-800 capitalize"><?= str_replace('_', ' ', htmlspecialchars($r['jenis_metrik'])) ?></td>
+                                    <td class="py-3.5 px-3 font-semibold text-slate-800"><?= htmlspecialchars($r['nama_metrik']) ?></td>
                                     <td class="py-3.5 px-3 text-slate-600"><?= htmlspecialchars($r['jenis_kelamin']) ?></td>
-                                    <td class="py-3.5 px-3 text-slate-600"><?= (int) $r['usia_minimal'] ?> – <?= (int) $r['usia_maksimal'] ?> th</td>
-                                    <td class="py-3.5 px-3 font-semibold text-brand-700"><?= $r['batas_bawah'] ?> – <?= $r['batas_atas'] ?> <?= htmlspecialchars($r['satuan']) ?></td>
-                                    <td class="py-3.5 px-3 text-xs text-slate-500"><?= htmlspecialchars($r['sumber_referensi']) ?></td>
+                                    <td class="py-3.5 px-3 text-slate-600"><?= (int) $r['usia_min'] ?> – <?= (int) $r['usia_maks'] ?> th</td>
+                                    <td class="py-3.5 px-3 font-semibold text-brand-700"><?= $r['nilai_min'] ?> – <?= $r['nilai_maks'] ?> <?= htmlspecialchars($r['satuan']) ?></td>
+                                    <td class="py-3.5 px-3 text-xs text-slate-500"><?= htmlspecialchars($r['sumber']) ?></td>
                                     <td class="py-3.5 px-3 text-right whitespace-nowrap">
                                         <div class="inline-flex items-center gap-1.5">
-                                            <a href="admin_references.php?edit=<?= (int) $r['reference_id'] ?>" class="p-1.5 rounded-lg text-slate-500 hover:text-brand-600 hover:bg-brand-50 transition-colors" title="Edit">
+                                            <a href="admin_references.php?edit=<?= (int) $r['range_id'] ?>" class="p-1.5 rounded-lg text-slate-500 hover:text-brand-600 hover:bg-brand-50 transition-colors" title="Edit">
                                                 <i data-lucide="pencil" class="w-4 h-4"></i>
                                             </a>
                                             <form method="POST" action="admin_references.php" onsubmit="return confirm('Hapus standar referensi ini?')" class="inline">
                                                 <input type="hidden" name="aksi" value="hapus">
-                                                <input type="hidden" name="reference_id" value="<?= (int) $r['reference_id'] ?>">
+                                                <input type="hidden" name="range_id" value="<?= (int) $r['range_id'] ?>">
                                                 <button type="submit" class="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer" title="Hapus">
                                                     <i data-lucide="trash-2" class="w-4 h-4"></i>
                                                 </button>

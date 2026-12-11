@@ -49,7 +49,13 @@ $profil = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt_u));
 mysqli_stmt_close($stmt_u);
 
 $usia = (new DateTime())->diff(new DateTime($profil['tanggal_lahir']))->y;
-$q_ref = mysqli_query($conn, "SELECT * FROM health_references ORDER BY jenis_metrik ASC");
+$q_ref = mysqli_query(
+    $conn,
+    "SELECT rr.*, mt.nama_metrik, mt.satuan
+     FROM reference_ranges rr
+     JOIN metric_types mt ON rr.metric_id = mt.metric_id
+     ORDER BY mt.metric_id ASC, rr.usia_min ASC"
+);
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -67,7 +73,7 @@ $q_ref = mysqli_query($conn, "SELECT * FROM health_references ORDER BY jenis_met
             <div>
                 <p class="text-xs font-semibold text-brand-600 uppercase tracking-wider">Pengaturan Akun</p>
                 <h1 class="font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Profil & Standar Referensi</h1>
-                <p class="text-sm text-slate-500 mt-0.5">Perbarui data antropometri untuk keakuratan perhitungan IMT dan ambang batas medis.</p>
+                <p class="text-sm text-slate-500 mt-0.5">Perbarui data profil fisik untuk keakuratan perhitungan IMT dan ambang batas medis.</p>
             </div>
 
             <?php if ($sukses !== ''): ?>
@@ -126,7 +132,7 @@ $q_ref = mysqli_query($conn, "SELECT * FROM health_references ORDER BY jenis_met
                 <div class="lg:col-span-7 soft-card p-6">
                     <div class="mb-4">
                         <h2 class="font-display text-lg font-bold text-slate-900">Tabel Referensi Standar Medis</h2>
-                        <p class="text-xs text-slate-500">Acuan nilai normal resmi yang digunakan sistem untuk mengevaluasi catatan harianmu.</p>
+                        <p class="text-xs text-slate-500">Acuan nilai normal resmi WHO & Kemenkes RI yang terdaftar di sistem.</p>
                     </div>
                     <div class="overflow-x-auto">
                         <table class="w-full text-left border-collapse">
@@ -141,10 +147,10 @@ $q_ref = mysqli_query($conn, "SELECT * FROM health_references ORDER BY jenis_met
                             <tbody class="divide-y divide-slate-100 text-xs">
                                 <?php while ($r = mysqli_fetch_assoc($q_ref)): ?>
                                     <tr class="hover:bg-slate-50/80">
-                                        <td class="py-3 px-3 font-semibold text-slate-800 capitalize"><?= str_replace('_', ' ', htmlspecialchars($r['jenis_metrik'])) ?></td>
-                                        <td class="py-3 px-3 text-slate-500"><?= htmlspecialchars($r['jenis_kelamin']) ?> (<?= (int) $r['usia_minimal'] ?>–<?= (int) $r['usia_maksimal'] ?> th)</td>
-                                        <td class="py-3 px-3 font-semibold text-brand-700"><?= $r['batas_bawah'] ?> – <?= $r['batas_atas'] ?> <?= htmlspecialchars($r['satuan']) ?></td>
-                                        <td class="py-3 px-3 text-slate-600"><?= htmlspecialchars($r['sumber_referensi']) ?></td>
+                                        <td class="py-3 px-3 font-semibold text-slate-800"><?= htmlspecialchars($r['nama_metrik']) ?></td>
+                                        <td class="py-3 px-3 text-slate-500"><?= htmlspecialchars($r['jenis_kelamin']) ?> (<?= (int) $r['usia_min'] ?>–<?= (int) $r['usia_maks'] ?> th)</td>
+                                        <td class="py-3 px-3 font-semibold text-brand-700"><?= $r['nilai_min'] ?> – <?= $r['nilai_maks'] ?> <?= htmlspecialchars($r['satuan']) ?></td>
+                                        <td class="py-3 px-3 text-slate-600"><?= htmlspecialchars($r['sumber']) ?></td>
                                     </tr>
                                 <?php endwhile; ?>
                             </tbody>

@@ -5,7 +5,7 @@ $nama_nav =$_SESSION['nama_lengkap'] ?? 'Pengguna';
 
 $jml_notif_nav = 0;
 if (isset($conn) &&$user_id_nav > 0) {
-    $q_notif_nav = mysqli_query($conn, "SELECT COUNT(*) AS jml FROM alerts WHERE user_id = $user_id_nav AND status_baca = 'belum_dibaca'");
+    $q_notif_nav = mysqli_query($conn, "SELECT COUNT(*) AS jml FROM alerts WHERE user_id = $user_id_nav AND is_read = 0");
     if ($q_notif_nav) {
         $jml_notif_nav = (int) mysqli_fetch_assoc($q_notif_nav)['jml'];
     }
@@ -41,7 +41,7 @@ $menu_user = [
             <?php foreach ($menu_user as$item): ?>
                 <?php $aktif = ($halaman_aktif ===$item['file']); ?>
                 <a href="<?= $item['file'] ?>"
-                   class="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all <?= $aktif ? 'bg-brand-50 text-brand-700 font-semibold shadow-xs' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900' ?>">
+                   class="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all <?= $aktif ? 'bg-brand-50 text-brand-700 font-semibold shadow-2xs' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900' ?>">
                     <span class="flex items-center gap-3">
                         <i data-lucide="<?= $item['ikon'] ?>" class="w-4 h-4 <?= $aktif ? 'text-brand-600' : 'text-slate-400' ?>"></i>
                         <span><?= $item['label'] ?></span>

@@ -14,18 +14,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $aksi = $_POST['aksi'] ?? '';
     if ($aksi === 'baca_satu') {
         $aid = (int) ($_POST['alert_id'] ?? 0);
-        $stmt = mysqli_prepare($conn, "UPDATE alerts SET status_baca = 'sudah_dibaca' WHERE alert_id = ? AND user_id = ?");
+        $stmt = mysqli_prepare($conn, "UPDATE alerts SET is_read = 1 WHERE alert_id = ? AND user_id = ?");
         mysqli_stmt_bind_param($stmt, "ii", $aid, $user_id);
         mysqli_stmt_execute($stmt);
         mysqli_stmt_close($stmt);
-        $sukses = "Notifikasi ditandai sudah dibaca.";
+        $sukses = "Peringatan ditandai sudah dibaca.";
     } elseif ($aksi === 'baca_semua') {
-        mysqli_query($conn, "UPDATE alerts SET status_baca = 'sudah_dibaca' WHERE user_id = $user_id");
-        $sukses = "Seluruh notifikasi telah ditandai sudah dibaca.";
+        mysqli_query($conn, "UPDATE alerts SET is_read = 1 WHERE user_id = $user_id");
+        $sukses = "Seluruh peringatan ditandai sudah dibaca.";
     }
 }
 
-$q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id ORDER BY FIELD(status_baca, 'belum_dibaca', 'sudah_dibaca'), waktu_dibuat DESC");
+$q_alerts = mysqli_query(
+    $conn,
+    "SELECT a.*, mt.nama_metrik, rr.sumber
+     FROM alerts a
+     JOIN reference_ranges rr ON a.range_id = rr.range_id
+     JOIN metric_types mt ON rr.metric_id = mt.metric_id
+     WHERE a.user_id = $user_id
+     ORDER BY a.is_read ASC, a.created_at DESC"
+);
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -44,7 +52,7 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                 <div>
                     <p class="text-xs font-semibold text-brand-600 uppercase tracking-wider">Pemantauan Otomatis</p>
                     <h1 class="font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Pusat Peringatan Kesehatan</h1>
-                    <p class="text-sm text-slate-500 mt-0.5">Notifikasi otomatis saat nilai log melewati ambang referensi WHO & Kemenkes RI.</p>
+                    <p class="text-sm text-slate-500 mt-0.5">Notifikasi otomatis saat nilai log berada di luar rentang normal WHO & Kemenkes RI.</p>
                 </div>
 
                 <form method="POST" action="alerts.php">
@@ -65,23 +73,24 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
             <div class="space-y-3">
                 <?php if (mysqli_num_rows($q_alerts) > 0): ?>
                     <?php while ($al = mysqli_fetch_assoc($q_alerts)): ?>
-                        <?php $baru = ($al['status_baca'] === 'belum_dibaca'); ?>
+                        <?php $baru = ((int) $al['is_read'] === 0); ?>
                         <div class="soft-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 <?= $baru ? 'border-l-4 border-l-rose-500 bg-rose-50/30' : 'opacity-80' ?>">
                             <div class="flex items-start gap-3.5">
                                 <div class="w-10 h-10 rounded-xl <?= $baru ? 'bg-rose-100 text-rose-600' : 'bg-slate-100 text-slate-500' ?> flex items-center justify-center shrink-0 mt-0.5">
                                     <i data-lucide="<?= $baru ? 'alert-triangle' : 'bell-ring' ?>" class="w-5 h-5"></i>
                                 </div>
                                 <div>
-                                    <div class="flex items-center gap-2 mb-1">
-                                        <span class="text-xs font-bold uppercase tracking-wider text-slate-700">
-                                            <?= str_replace('_', ' ', htmlspecialchars($al['jenis_metrik'])) ?>
+                                    <div class="flex flex-wrap items-center gap-2 mb-1">
+                                        <span class="text-xs font-bold text-slate-800"><?= htmlspecialchars($al['nama_metrik']) ?></span>
+                                        <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold <?= $al['kategori'] === 'terlalu_tinggi' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700' ?>">
+                                            <?= $al['kategori'] === 'terlalu_tinggi' ? 'Terlalu Tinggi' : 'Terlalu Rendah' ?>
                                         </span>
                                         <?php if ($baru): ?>
                                             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500 text-white">Baru</span>
                                         <?php endif; ?>
                                     </div>
-                                    <p class="text-sm text-slate-800 leading-relaxed"><?= htmlspecialchars($al['pesan_peringatan']) ?></p>
-                                    <span class="text-[11px] text-slate-400 mt-1.5 block"><?= date('d M Y, H:i', strtotime($al['waktu_dibuat'])) ?> WIB</span>
+                                    <p class="text-sm text-slate-800 leading-relaxed"><?= htmlspecialchars($al['pesan']) ?></p>
+                                    <span class="text-[11px] text-slate-400 mt-1.5 block"><?= date('d M Y, H:i', strtotime($al['created_at'])) ?> WIB</span>
                                 </div>
                             </div>
 
@@ -102,7 +111,7 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                             <i data-lucide="shield-check" class="w-6 h-6"></i>
                         </div>
                         <h3 class="font-display font-bold text-slate-800">Tidak Ada Peringatan Aktif</h3>
-                        <p class="text-xs text-slate-500">Seluruh catatan metrik kesehatanmu masih berada di dalam batas normal.</p>
+                        <p class="text-xs text-slate-500">Seluruh catatan metrik kesehatanmu berada di dalam batas normal.</p>
                     </div>
                 <?php endif; ?>
             </div>

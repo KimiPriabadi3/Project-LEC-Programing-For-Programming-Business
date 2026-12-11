@@ -16,28 +16,42 @@ $profil = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt_u));
 mysqli_stmt_close($stmt_u);
 
 $usia = (new DateTime())->diff(new DateTime($profil['tanggal_lahir']))->y;
+$jk = $profil['jenis_kelamin'];
 $tinggi_m = ((float) $profil['tinggi_badan']) / 100;
 
-$stmt_log = mysqli_prepare($conn, "SELECT * FROM health_logs WHERE user_id = ? ORDER BY tanggal_catat DESC, log_id DESC LIMIT 1");
-mysqli_stmt_bind_param($stmt_log, "i", $user_id);
-mysqli_stmt_execute($stmt_log);
-$log_terbaru = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt_log));
-mysqli_stmt_close($stmt_log);
-
-$q_ref = mysqli_query($conn, "SELECT * FROM health_references");
-$ref_map = [];
-while ($r = mysqli_fetch_assoc($q_ref)) {
-    if ($r['jenis_kelamin'] === 'Semua' || $r['jenis_kelamin'] === $profil['jenis_kelamin']) {
-        $ref_map[$r['jenis_metrik']] = $r;
-    }
+$latest_by_code = [];
+$q_latest = mysqli_query(
+    $conn,
+    "SELECT mt.kode_metrik, hl.nilai, hl.waktu_catat
+     FROM health_logs hl
+     JOIN metric_types mt ON hl.metric_id = mt.metric_id
+     WHERE hl.log_id IN (
+         SELECT MAX(log_id) FROM health_logs WHERE user_id = $user_id GROUP BY metric_id
+     )"
+);
+while ($row = mysqli_fetch_assoc($q_latest)) {
+    $latest_by_code[$row['kode_metrik']] = $row;
 }
 
-function evaluasiNilai($nilai, $ref) {
+$ref_by_code = [];
+$q_ref = mysqli_query(
+    $conn,
+    "SELECT mt.kode_metrik, rr.nilai_min, rr.nilai_maks, rr.sumber
+     FROM reference_ranges rr
+     JOIN metric_types mt ON rr.metric_id = mt.metric_id
+     WHERE (rr.jenis_kelamin = 'Semua' OR rr.jenis_kelamin = '$jk')
+       AND $usia BETWEEN rr.usia_min AND rr.usia_maks"
+);
+while ($r = mysqli_fetch_assoc($q_ref)) {
+    $ref_by_code[$r['kode_metrik']] = $r;
+}
+
+function evaluasiMetrik($nilai, $ref) {
     if ($nilai === null || !$ref) {
         return ['status' => 'Belum Ada Data', 'badge' => 'bg-slate-100 text-slate-600', 'persen' => 0];
     }
-    $min = (float) $ref['batas_bawah'];
-    $max = (float) $ref['batas_atas'];
+    $min = (float) $ref['nilai_min'];
+    $max = (float) $ref['nilai_maks'];
     $span = max($max - $min, 1);
     $persen = max(8, min(95, round((($nilai - ($min - $span * 0.4)) / ($span * 1.8)) * 100)));
 
@@ -46,34 +60,58 @@ function evaluasiNilai($nilai, $ref) {
     } elseif ($nilai > $max) {
         return ['status' => 'Melebihi Batas', 'badge' => 'bg-rose-50 text-rose-700 border border-rose-200', 'persen' => $persen];
     }
-    return ['status' => 'Normal (' . $ref['sumber_referensi'] . ')', 'badge' => 'bg-emerald-50 text-emerald-700 border border-emerald-200', 'persen' => $persen];
+    return ['status' => 'Normal (' . $ref['sumber'] . ')', 'badge' => 'bg-emerald-50 text-emerald-700 border border-emerald-200', 'persen' => $persen];
 }
 
-$imt = null;
-if ($log_terbaru && $log_terbaru['berat_badan'] !== null && $tinggi_m > 0) {
-    $imt = round((float) $log_terbaru['berat_badan'] / ($tinggi_m * $tinggi_m), 1);
+$berat_val = isset($latest_by_code['WEIGHT']) ? (float) $latest_by_code['WEIGHT']['nilai'] : null;
+$imt_val = ($berat_val !== null && $tinggi_m > 0) ? round($berat_val / ($tinggi_m * $tinggi_m), 1) : null;
+$sys_val = isset($latest_by_code['BP_SYS']) ? (int) $latest_by_code['BP_SYS']['nilai'] : null;
+$dia_val = isset($latest_by_code['BP_DIA']) ? (int) $latest_by_code['BP_DIA']['nilai'] : null;
+$gula_val = isset($latest_by_code['BG_FASTING']) ? (float) $latest_by_code['BG_FASTING']['nilai'] : null;
+$tidur_val = isset($latest_by_code['SLEEP']) ? (float) $latest_by_code['SLEEP']['nilai'] : null;
+$air_val = isset($latest_by_code['WATER']) ? (float) $latest_by_code['WATER']['nilai'] : null;
+
+$eval_imt = evaluasiMetrik($imt_val, $ref_by_code['BMI'] ?? null);
+$eval_sys = evaluasiMetrik($sys_val, $ref_by_code['BP_SYS'] ?? null);
+$eval_gula = evaluasiMetrik($gula_val, $ref_by_code['BG_FASTING'] ?? null);
+$eval_tidur = evaluasiMetrik($tidur_val, $ref_by_code['SLEEP'] ?? null);
+$eval_air = evaluasiMetrik($air_val, $ref_by_code['WATER'] ?? null);
+
+$q_chart = mysqli_query(
+    $conn,
+    "SELECT DATE(hl.waktu_catat) AS tgl, mt.kode_metrik, AVG(hl.nilai) AS rata
+     FROM health_logs hl
+     JOIN metric_types mt ON hl.metric_id = mt.metric_id
+     WHERE hl.user_id = $user_id AND mt.kode_metrik IN ('WEIGHT', 'BP_SYS', 'BG_FASTING')
+     GROUP BY DATE(hl.waktu_catat), mt.kode_metrik
+     ORDER BY tgl ASC
+     LIMIT 30"
+);
+$chart_map = [];
+while ($c = mysqli_fetch_assoc($q_chart)) {
+    $chart_map[$c['tgl']][$c['kode_metrik']] = round((float) $c['rata'], 1);
 }
-
-$eval_imt = evaluasiNilai($imt, $ref_map['imt'] ?? null);
-$eval_sistolik = evaluasiNilai($log_terbaru['tekanan_sistolik'] ?? null, $ref_map['tekanan_sistolik'] ?? null);
-$eval_gula = evaluasiNilai($log_terbaru['gula_darah'] ?? null, $ref_map['gula_darah'] ?? null);
-$eval_tidur = evaluasiNilai($log_terbaru['durasi_tidur'] ?? null, $ref_map['durasi_tidur'] ?? null);
-$eval_air = evaluasiNilai($log_terbaru['konsumsi_air'] ?? null, $ref_map['konsumsi_air'] ?? null);
-
-$q_grafik = mysqli_query($conn, "SELECT tanggal_catat, berat_badan, tekanan_sistolik, gula_darah FROM health_logs WHERE user_id = $user_id ORDER BY tanggal_catat ASC LIMIT 14");
 $labels_tgl = [];
-$data_berat = [];
-$data_sistolik = [];
-$data_gula = [];
-while ($g = mysqli_fetch_assoc($q_grafik)) {
-    $labels_tgl[] = date('d M', strtotime($g['tanggal_catat']));
-    $data_berat[] = $g['berat_badan'] !== null ? (float) $g['berat_badan'] : null;
-    $data_sistolik[] = $g['tekanan_sistolik'] !== null ? (int) $g['tekanan_sistolik'] : null;
-    $data_gula[] = $g['gula_darah'] !== null ? (float) $g['gula_darah'] : null;
+$series_berat = [];
+$series_sys = [];
+$series_gula = [];
+foreach ($chart_map as $tgl => $vals) {
+    $labels_tgl[] = date('d M', strtotime($tgl));
+    $series_berat[] = $vals['WEIGHT'] ?? null;
+    $series_sys[] = $vals['BP_SYS'] ?? null;
+    $series_gula[] = $vals['BG_FASTING'] ?? null;
 }
 
-$q_goals = mysqli_query($conn, "SELECT * FROM health_goals WHERE user_id = $user_id AND status_target = 'aktif' ORDER BY goal_id DESC LIMIT 3");
-$q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id ORDER BY waktu_dibuat DESC LIMIT 3");
+$q_goals = mysqli_query(
+    $conn,
+    "SELECT g.*, mt.nama_metrik, mt.satuan
+     FROM goals g
+     JOIN metric_types mt ON g.metric_id = mt.metric_id
+     WHERE g.user_id = $user_id AND g.status = 'aktif'
+     ORDER BY g.goal_id DESC LIMIT 3"
+);
+
+$q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id ORDER BY created_at DESC LIMIT 3");
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -96,8 +134,7 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                         Halo, <?= htmlspecialchars($profil['nama_lengkap']) ?>
                     </h1>
                     <p class="text-sm text-slate-500 mt-0.5">
-                        Usia <?= $usia ?> tahun · Tinggi <?= number_format((float) $profil['tinggi_badan'], 1) ?> cm
-                        <?= $log_terbaru ? '· Catatan terakhir ' . date('d M Y', strtotime($log_terbaru['tanggal_catat'])) : '· Belum ada catatan kesehatan' ?>
+                        Usia <?= $usia ?> tahun · <?= $jk === 'L' ? 'Laki-laki' : 'Perempuan' ?> · Tinggi <?= number_format((float) $profil['tinggi_badan'], 1) ?> cm
                     </p>
                 </div>
                 <a href="logs.php" class="btn-smooth inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold rounded-xl shadow-lg shadow-brand-600/20">
@@ -121,18 +158,18 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                     </div>
                     <div class="flex items-baseline gap-2">
                         <span class="font-display text-2xl font-bold text-slate-900">
-                            <?= $log_terbaru && $log_terbaru['berat_badan'] !== null ? number_format((float) $log_terbaru['berat_badan'], 1) . ' kg' : '-' ?>
+                            <?= $berat_val !== null ? number_format($berat_val, 1) . ' kg' : '-' ?>
                         </span>
-                        <?php if ($imt !== null): ?>
+                        <?php if ($imt_val !== null): ?>
                             <span class="text-xs font-semibold text-brand-700 bg-brand-50 px-2 py-0.5 rounded-md">
-                                IMT <?= $imt ?> kg/m²
+                                IMT <?= $imt_val ?> kg/m²
                             </span>
                         <?php endif; ?>
                     </div>
                     <div class="mt-4">
                         <div class="flex justify-between text-[11px] text-slate-400 mb-1">
                             <span>Batas Normal IMT</span>
-                            <span>18.5 – 25.0 kg/m²</span>
+                            <span>18.5 – 22.9 kg/m²</span>
                         </div>
                         <div class="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
                             <div class="h-full bg-brand-500 rounded-full transition-all duration-500" style="width: <?= $eval_imt['persen'] ?>%"></div>
@@ -148,23 +185,23 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                             </div>
                             <span class="text-xs font-semibold text-slate-500">Tekanan Darah</span>
                         </div>
-                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold <?= $eval_sistolik['badge'] ?>">
-                            <?= htmlspecialchars($eval_sistolik['status']) ?>
+                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold <?= $eval_sys['badge'] ?>">
+                            <?= htmlspecialchars($eval_sys['status']) ?>
                         </span>
                     </div>
                     <div class="flex items-baseline gap-1.5">
                         <span class="font-display text-2xl font-bold text-slate-900">
-                            <?= ($log_terbaru && $log_terbaru['tekanan_sistolik'] !== null) ? $log_terbaru['tekanan_sistolik'] . '/' . $log_terbaru['tekanan_diastolik'] : '-' ?>
+                            <?= $sys_val !== null ? $sys_val . ($dia_val !== null ? '/' . $dia_val : '') : '-' ?>
                         </span>
                         <span class="text-xs text-slate-400">mmHg</span>
                     </div>
                     <div class="mt-4">
                         <div class="flex justify-between text-[11px] text-slate-400 mb-1">
-                            <span>Referensi Sistolik</span>
-                            <span>90 – 120 mmHg</span>
+                            <span>Referensi Sistolik / Diastolik</span>
+                            <span>90–120 / 60–80</span>
                         </div>
                         <div class="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
-                            <div class="h-full bg-rose-500 rounded-full transition-all duration-500" style="width: <?= $eval_sistolik['persen'] ?>%"></div>
+                            <div class="h-full bg-rose-500 rounded-full transition-all duration-500" style="width: <?= $eval_sys['persen'] ?>%"></div>
                         </div>
                     </div>
                 </div>
@@ -175,7 +212,7 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                             <div class="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
                                 <i data-lucide="droplets" class="w-4 h-4"></i>
                             </div>
-                            <span class="text-xs font-semibold text-slate-500">Gula Darah Sewaktu</span>
+                            <span class="text-xs font-semibold text-slate-500">Gula Darah Puasa</span>
                         </div>
                         <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold <?= $eval_gula['badge'] ?>">
                             <?= htmlspecialchars($eval_gula['status']) ?>
@@ -183,14 +220,14 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                     </div>
                     <div class="flex items-baseline gap-1.5">
                         <span class="font-display text-2xl font-bold text-slate-900">
-                            <?= ($log_terbaru && $log_terbaru['gula_darah'] !== null) ? number_format((float) $log_terbaru['gula_darah'], 0) : '-' ?>
+                            <?= $gula_val !== null ? number_format($gula_val, 0) : '-' ?>
                         </span>
                         <span class="text-xs text-slate-400">mg/dL</span>
                     </div>
                     <div class="mt-4">
                         <div class="flex justify-between text-[11px] text-slate-400 mb-1">
-                            <span>Referensi Normal</span>
-                            <span>70 – 140 mg/dL</span>
+                            <span>Referensi Normal WHO</span>
+                            <span>70 – 99 mg/dL</span>
                         </div>
                         <div class="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
                             <div class="h-full bg-amber-500 rounded-full transition-all duration-500" style="width: <?= $eval_gula['persen'] ?>%"></div>
@@ -212,13 +249,13 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                     </div>
                     <div class="flex items-baseline gap-1.5">
                         <span class="font-display text-2xl font-bold text-slate-900">
-                            <?= ($log_terbaru && $log_terbaru['durasi_tidur'] !== null) ? number_format((float) $log_terbaru['durasi_tidur'], 1) : '-' ?>
+                            <?= $tidur_val !== null ? number_format($tidur_val, 1) : '-' ?>
                         </span>
                         <span class="text-xs text-slate-400">jam / hari</span>
                     </div>
                     <div class="mt-4">
                         <div class="flex justify-between text-[11px] text-slate-400 mb-1">
-                            <span>Rekomendasi Dewasa</span>
+                            <span>Rekomendasi Kemenkes RI</span>
                             <span>7.0 – 9.0 jam</span>
                         </div>
                         <div class="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
@@ -241,14 +278,14 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                     </div>
                     <div class="flex items-baseline gap-1.5">
                         <span class="font-display text-2xl font-bold text-slate-900">
-                            <?= ($log_terbaru && $log_terbaru['konsumsi_air'] !== null) ? number_format((float) $log_terbaru['konsumsi_air'], 2) : '-' ?>
+                            <?= $air_val !== null ? number_format($air_val, 2) : '-' ?>
                         </span>
                         <span class="text-xs text-slate-400">liter / hari</span>
                     </div>
                     <div class="mt-4">
                         <div class="flex justify-between text-[11px] text-slate-400 mb-1">
-                            <span>Anjuran Kemenkes</span>
-                            <span>2.0 – 3.5 liter</span>
+                            <span>Anjuran Harian</span>
+                            <span><?= $jk === 'L' ? '2.5 – 3.7 liter' : '2.0 – 2.7 liter' ?></span>
                         </div>
                         <div class="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
                             <div class="h-full bg-sky-500 rounded-full transition-all duration-500" style="width: <?= $eval_air['persen'] ?>%"></div>
@@ -263,7 +300,7 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                             Evaluasi Otomatis
                         </span>
                         <h3 class="font-display text-lg font-bold leading-snug">
-                            Cek Kelengkapan Standar Referensi Medis
+                            Standar Referensi Medis Pribadi
                         </h3>
                         <p class="text-xs text-brand-50/90 mt-1.5 leading-relaxed">
                             Lihat seluruh ambang batas usia & jenis kelamin Anda secara transparan di halaman Profil & Standar.
@@ -281,7 +318,7 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                     <div class="flex flex-wrap items-center justify-between gap-2 mb-5">
                         <div>
                             <h2 class="font-display text-lg font-bold text-slate-900">Tren Metrik Terakhir</h2>
-                            <p class="text-xs text-slate-500">Perkembangan berat badan, tekanan sistolik, dan gula darah</p>
+                            <p class="text-xs text-slate-500">Perkembangan berat badan, tekanan sistolik, dan gula darah puasa</p>
                         </div>
                         <a href="trends.php" class="text-xs font-semibold text-brand-600 hover:text-brand-700">Analisis Lengkap &rarr;</a>
                     </div>
@@ -301,15 +338,15 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                                 <?php while ($goal = mysqli_fetch_assoc($q_goals)): ?>
                                     <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
                                         <div class="flex items-center justify-between text-xs font-semibold text-slate-800">
-                                            <span class="capitalize"><?= str_replace('_', ' ', htmlspecialchars($goal['jenis_metrik'])) ?></span>
-                                            <span class="text-brand-700">Target: <?= htmlspecialchars($goal['nilai_target']) ?></span>
+                                            <span><?= htmlspecialchars($goal['judul_target']) ?></span>
+                                            <span class="text-brand-700"><?= $goal['nilai_target'] ?> <?= htmlspecialchars($goal['satuan']) ?></span>
                                         </div>
-                                        <p class="text-[11px] text-slate-400 mt-1">Tenggat: <?= date('d M Y', strtotime($goal['tanggal_target'])) ?></p>
+                                        <p class="text-[11px] text-slate-400 mt-1">Tenggat: <?= date('d M Y', strtotime($goal['tanggal_selesai'])) ?></p>
                                     </div>
                                 <?php endwhile; ?>
                             </div>
                         <?php else: ?>
-                            <p class="text-xs text-slate-400 py-4 text-center">Belum ada target aktif. Tetapkan target kesehatanmu sekarang.</p>
+                            <p class="text-xs text-slate-400 py-4 text-center">Belum ada target aktif.</p>
                         <?php endif; ?>
                     </div>
 
@@ -321,9 +358,9 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                         <?php if (mysqli_num_rows($q_alerts) > 0): ?>
                             <div class="space-y-2.5">
                                 <?php while ($al = mysqli_fetch_assoc($q_alerts)): ?>
-                                    <div class="p-3 rounded-xl <?= $al['status_baca'] === 'belum_dibaca' ? 'bg-rose-50/70 border border-rose-200' : 'bg-slate-50 border border-slate-100' ?>">
-                                        <p class="text-xs text-slate-700 leading-relaxed"><?= htmlspecialchars($al['pesan_peringatan']) ?></p>
-                                        <span class="text-[10px] text-slate-400 mt-1 block"><?= date('d M Y, H:i', strtotime($al['waktu_dibuat'])) ?></span>
+                                    <div class="p-3 rounded-xl <?= (int) $al['is_read'] === 0 ? 'bg-rose-50/70 border border-rose-200' : 'bg-slate-50 border border-slate-100' ?>">
+                                        <p class="text-xs text-slate-700 leading-relaxed"><?= htmlspecialchars($al['pesan']) ?></p>
+                                        <span class="text-[10px] text-slate-400 mt-1 block"><?= date('d M Y, H:i', strtotime($al['created_at'])) ?></span>
                                     </div>
                                 <?php endwhile; ?>
                             </div>
@@ -346,7 +383,7 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                 datasets: [
                     {
                         label: 'Berat Badan (kg)',
-                        data: <?= json_encode($data_berat) ?>,
+                        data: <?= json_encode($series_berat) ?>,
                         borderColor: '#0D9488',
                         backgroundColor: 'rgba(13, 148, 136, 0.1)',
                         tension: 0.35,
@@ -355,15 +392,15 @@ $q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id O
                     },
                     {
                         label: 'Sistolik (mmHg)',
-                        data: <?= json_encode($data_sistolik) ?>,
+                        data: <?= json_encode($series_sys) ?>,
                         borderColor: '#F43F5E',
                         backgroundColor: 'transparent',
                         tension: 0.35,
                         spanGaps: true
                     },
                     {
-                        label: 'Gula Darah (mg/dL)',
-                        data: <?= json_encode($data_gula) ?>,
+                        label: 'Gula Darah Puasa (mg/dL)',
+                        data: <?= json_encode($series_gula) ?>,
                         borderColor: '#F59E0B',
                         backgroundColor: 'transparent',
                         tension: 0.35,

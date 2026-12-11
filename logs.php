@@ -18,53 +18,55 @@ $profil = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt_u));
 mysqli_stmt_close($stmt_u);
 
 $usia = (new DateTime())->diff(new DateTime($profil['tanggal_lahir']))->y;
+$jk = $profil['jenis_kelamin'];
 $tinggi_m = ((float) $profil['tinggi_badan']) / 100;
 
-function periksaDanBuatPeringatan($conn, $user_id, $log_id, $usia, $jk, $tinggi_m, $berat, $sistolik, $diastolik, $gula, $tidur, $air) {
+function evaluasiLogOtomatis($conn, $user_id, $log_id, $metric_id, $nilai, $usia, $jk, $tinggi_m) {
     mysqli_query($conn, "DELETE FROM alerts WHERE log_id = " . (int) $log_id);
 
-    $metrik_nilai = [
-        'berat_badan' => $berat,
-        'tekanan_sistolik' => $sistolik,
-        'tekanan_diastolik' => $diastolik,
-        'gula_darah' => $gula,
-        'durasi_tidur' => $tidur,
-        'konsumsi_air' => $air,
-        'imt' => ($berat !== null && $tinggi_m > 0) ? round($berat / ($tinggi_m * $tinggi_m), 1) : null,
-    ];
+    $q_mt = mysqli_query($conn, "SELECT kode_metrik, nama_metrik, satuan FROM metric_types WHERE metric_id = " . (int) $metric_id);
+    $mt = mysqli_fetch_assoc($q_mt);
+    if (!$mt) {
+        return;
+    }
 
-    $label_metrik = [
-        'berat_badan' => 'Berat Badan',
-        'tekanan_sistolik' => 'Tekanan Darah Sistolik',
-        'tekanan_diastolik' => 'Tekanan Darah Diastolik',
-        'gula_darah' => 'Gula Darah Sewaktu',
-        'durasi_tidur' => 'Durasi Tidur',
-        'konsumsi_air' => 'Konsumsi Air Harian',
-        'imt' => 'Indeks Massa Tubuh (IMT)',
-    ];
+    $target_metric_id = (int) $metric_id;
+    $nilai_cek = (float) $nilai;
+    $label_cek = $mt['nama_metrik'];
+    $satuan_cek = $mt['satuan'];
 
-    $q_ref = mysqli_query($conn, "SELECT * FROM health_references");
-    while ($ref = mysqli_fetch_assoc($q_ref)) {
-        $m = $ref['jenis_metrik'];
-        if (!isset($metrik_nilai[$m]) || $metrik_nilai[$m] === null) {
-            continue;
+    if ($mt['kode_metrik'] === 'WEIGHT' && $tinggi_m > 0) {
+        $q_bmi = mysqli_query($conn, "SELECT metric_id, nama_metrik, satuan FROM metric_types WHERE kode_metrik = 'BMI' LIMIT 1");
+        if ($bmi_mt = mysqli_fetch_assoc($q_bmi)) {
+            $target_metric_id = (int) $bmi_mt['metric_id'];
+            $nilai_cek = round($nilai_cek / ($tinggi_m * $tinggi_m), 1);
+            $label_cek = $bmi_mt['nama_metrik'];
+            $satuan_cek = $bmi_mt['satuan'];
         }
-        if ($ref['jenis_kelamin'] !== 'Semua' && $ref['jenis_kelamin'] !== $jk) {
-            continue;
-        }
-        if ($usia < (int) $ref['usia_minimal'] || $usia > (int) $ref['usia_maksimal']) {
-            continue;
-        }
+    }
 
-        $val = (float) $metrik_nilai[$m];
-        $min = (float) $ref['batas_bawah'];
-        $max = (float) $ref['batas_atas'];
+    $q_ref = mysqli_query(
+        $conn,
+        "SELECT range_id, nilai_min, nilai_maks, sumber
+         FROM reference_ranges
+         WHERE metric_id = $target_metric_id
+           AND (jenis_kelamin = 'Semua' OR jenis_kelamin = '$jk')
+           AND $usia BETWEEN usia_min AND usia_maks
+         LIMIT 1"
+    );
 
-        if ($val < $min || $val > $max) {
-            $arah = ($val < $min) ? "di bawah batas minimal" : "melebihi batas maksimal";
-            $pesan = $label_metrik[$m] . " tercatat " . $val . " " . $ref['satuan'] . " (" . $arah . " standar " . $ref['sumber_referensi'] . ": " . $min . "–" . $max . " " . $ref['satuan'] . ").";
-            $stmt_al = mysqli_prepare($conn, "INSERT INTO alerts (user_id, log_id, jenis_metrik, pesan_peringatan, status_baca) VALUES (?, ?, ?, ?, 'belum_dibaca')");
-            mysqli_stmt_bind_param($stmt_al, "iiss", $user_id, $log_id, $m, $pesan);
+    if ($ref = mysqli_fetch_assoc($q_ref)) {
+        $min = (float) $ref['nilai_min'];
+        $max = (float) $ref['nilai_maks'];
+        $range_id = (int) $ref['range_id'];
+
+        if ($nilai_cek < $min || $nilai_cek > $max) {
+            $kategori = ($nilai_cek < $min) ? 'terlalu_rendah' : 'terlalu_tinggi';
+            $arah = ($nilai_cek < $min) ? 'di bawah batas minimal' : 'melebihi batas maksimal';
+            $pesan = "$label_cek tercatat $nilai_cek $satuan_cek ($arah standar {$ref['sumber']}: $min – $max $satuan_cek).";
+
+            $stmt_al = mysqli_prepare($conn, "INSERT INTO alerts (user_id, log_id, range_id, kategori, pesan, is_read) VALUES (?, ?, ?, ?, ?, 0)");
+            mysqli_stmt_bind_param($stmt_al, "iiiss", $user_id, $log_id, $range_id, $kategori, $pesan);
             mysqli_stmt_execute($stmt_al);
             mysqli_stmt_close($stmt_al);
         }
@@ -83,65 +85,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         mysqli_stmt_close($stmt_del);
     } elseif ($aksi === 'tambah' || $aksi === 'ubah') {
-        $tanggal = $_POST['tanggal_catat'] ?? '';
-        $berat = $_POST['berat_badan'] !== '' ? (float) $_POST['berat_badan'] : null;
-        $sistolik = $_POST['tekanan_sistolik'] !== '' ? (int) $_POST['tekanan_sistolik'] : null;
-        $diastolik = $_POST['tekanan_diastolik'] !== '' ? (int) $_POST['tekanan_diastolik'] : null;
-        $gula = $_POST['gula_darah'] !== '' ? (float) $_POST['gula_darah'] : null;
-        $tidur = $_POST['durasi_tidur'] !== '' ? (float) $_POST['durasi_tidur'] : null;
-        $air = $_POST['konsumsi_air'] !== '' ? (float) $_POST['konsumsi_air'] : null;
-        $catatan = trim($_POST['catatan_harian'] ?? '');
+        $metric_id = (int) ($_POST['metric_id'] ?? 0);
+        $nilai_raw = trim($_POST['nilai'] ?? '');
+        $waktu_raw = trim($_POST['waktu_catat'] ?? '');
+        $catatan = trim($_POST['catatan'] ?? '');
 
-        if ($tanggal === '') {
-            $errors[] = "Tanggal pencatatan wajib diisi.";
+        if ($metric_id <= 0) {
+            $errors[] = "Silakan pilih jenis metrik kesehatan.";
         }
-        if ($berat === null && $sistolik === null && $diastolik === null && $gula === null && $tidur === null && $air === null) {
-            $errors[] = "Isi minimal satu metrik kesehatan sebelum menyimpan.";
+        if ($nilai_raw === '' || !is_numeric($nilai_raw) || (float) $nilai_raw <= 0) {
+            $errors[] = "Nilai pengukuran wajib diisi dengan angka positif.";
         }
-        if ($berat !== null && ($berat < 25 || $berat > 300)) {
-            $errors[] = "Berat badan harus antara 25 kg hingga 300 kg.";
-        }
-        if ($sistolik !== null && ($sistolik < 60 || $sistolik > 260)) {
-            $errors[] = "Tekanan sistolik harus antara 60 hingga 260 mmHg.";
-        }
-        if ($diastolik !== null && ($diastolik < 40 || $diastolik > 160)) {
-            $errors[] = "Tekanan diastolik harus antara 40 hingga 160 mmHg.";
-        }
-        if ($gula !== null && ($gula < 30 || $gula > 600)) {
-            $errors[] = "Gula darah harus antara 30 hingga 600 mg/dL.";
-        }
-        if ($tidur !== null && ($tidur < 0 || $tidur > 24)) {
-            $errors[] = "Durasi tidur harus antara 0 hingga 24 jam.";
-        }
-        if ($air !== null && ($air < 0 || $air > 15)) {
-            $errors[] = "Konsumsi air harus antara 0 hingga 15 liter.";
+        if ($waktu_raw === '') {
+            $errors[] = "Waktu pengukuran wajib diisi.";
         }
 
         if (empty($errors)) {
+            $nilai_f = (float) $nilai_raw;
+            $waktu_sql = str_replace('T', ' ', $waktu_raw);
+            if (strlen($waktu_sql) === 16) {
+                $waktu_sql .= ':00';
+            }
+
             if ($aksi === 'tambah') {
-                $stmt_in = mysqli_prepare(
-                    $conn,
-                    "INSERT INTO health_logs (user_id, tanggal_catat, berat_badan, tekanan_sistolik, tekanan_diastolik, gula_darah, durasi_tidur, konsumsi_air, catatan_harian)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                );
-                mysqli_stmt_bind_param($stmt_in, "isdiiddds", $user_id, $tanggal, $berat, $sistolik, $diastolik, $gula, $tidur, $air, $catatan);
+                $stmt_in = mysqli_prepare($conn, "INSERT INTO health_logs (user_id, metric_id, nilai, waktu_catat, catatan) VALUES (?, ?, ?, ?, ?)");
+                mysqli_stmt_bind_param($stmt_in, "iidss", $user_id, $metric_id, $nilai_f, $waktu_sql, $catatan);
                 if (mysqli_stmt_execute($stmt_in)) {
                     $new_id = mysqli_insert_id($conn);
-                    periksaDanBuatPeringatan($conn, $user_id, $new_id, $usia, $profil['jenis_kelamin'], $tinggi_m, $berat, $sistolik, $diastolik, $gula, $tidur, $air);
-                    $sukses = "Log kesehatan baru berhasil disimpan dan dievaluasi.";
+                    evaluasiLogOtomatis($conn, $user_id, $new_id, $metric_id, $nilai_f, $usia, $jk, $tinggi_m);
+                    $sukses = "Catatan kesehatan baru berhasil disimpan.";
                 }
                 mysqli_stmt_close($stmt_in);
             } else {
                 $edit_id = (int) ($_POST['log_id'] ?? 0);
-                $stmt_up = mysqli_prepare(
-                    $conn,
-                    "UPDATE health_logs SET tanggal_catat=?, berat_badan=?, tekanan_sistolik=?, tekanan_diastolik=?, gula_darah=?, durasi_tidur=?, konsumsi_air=?, catatan_harian=?
-                     WHERE log_id=? AND user_id=?"
-                );
-                mysqli_stmt_bind_param($stmt_up, "sdiidddsii", $tanggal, $berat, $sistolik, $diastolik, $gula, $tidur, $air, $catatan, $edit_id, $user_id);
+                $stmt_up = mysqli_prepare($conn, "UPDATE health_logs SET metric_id = ?, nilai = ?, waktu_catat = ?, catatan = ? WHERE log_id = ? AND user_id = ?");
+                mysqli_stmt_bind_param($stmt_up, "idssii", $metric_id, $nilai_f, $waktu_sql, $catatan, $edit_id, $user_id);
                 if (mysqli_stmt_execute($stmt_up)) {
-                    periksaDanBuatPeringatan($conn, $user_id, $edit_id, $usia, $profil['jenis_kelamin'], $tinggi_m, $berat, $sistolik, $diastolik, $gula, $tidur, $air);
-                    $sukses = "Perubahan log kesehatan berhasil diperbarui.";
+                    evaluasiLogOtomatis($conn, $user_id, $edit_id, $metric_id, $nilai_f, $usia, $jk, $tinggi_m);
+                    $sukses = "Perubahan catatan kesehatan berhasil diperbarui.";
                 }
                 mysqli_stmt_close($stmt_up);
             }
@@ -159,23 +140,33 @@ if (isset($_GET['edit'])) {
     mysqli_stmt_close($stmt_e);
 }
 
-$filter_mulai = $_GET['mulai'] ?? '';
-$filter_selesai = $_GET['selesai'] ?? '';
-$where_filter = "WHERE user_id = $user_id";
-if ($filter_mulai !== '') {
-    $where_filter .= " AND tanggal_catat >= '" . mysqli_real_escape_string($conn, $filter_mulai) . "'";
+$q_metrics = mysqli_query($conn, "SELECT * FROM metric_types WHERE kode_metrik != 'BMI' ORDER BY metric_id ASC");
+$daftar_metrik = [];
+while ($m = mysqli_fetch_assoc($q_metrics)) {
+    $daftar_metrik[] = $m;
 }
-if ($filter_selesai !== '') {
-    $where_filter .= " AND tanggal_catat <= '" . mysqli_real_escape_string($conn, $filter_selesai) . "'";
+
+$filter_metric = (int) ($_GET['metric_id'] ?? 0);
+$where = "WHERE hl.user_id = $user_id";
+if ($filter_metric > 0) {
+    $where .= " AND hl.metric_id = $filter_metric";
 }
-$q_logs = mysqli_query($conn, "SELECT * FROM health_logs $where_filter ORDER BY tanggal_catat DESC, log_id DESC");
+
+$q_logs = mysqli_query(
+    $conn,
+    "SELECT hl.*, mt.kode_metrik, mt.nama_metrik, mt.satuan
+     FROM health_logs hl
+     JOIN metric_types mt ON hl.metric_id = mt.metric_id
+     $where
+     ORDER BY hl.waktu_catat DESC, hl.log_id DESC"
+);
 ?>
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Log Kesehatan - Got’ ur Health!</title>
+    <title>Catat & Riwayat Metrik Kesehatan - Got’ ur Health!</title>
     <?php include 'includes/ui_head.php'; ?>
 </head>
 <body class="antialiased bg-slate-50 text-slate-900">
@@ -185,8 +176,8 @@ $q_logs = mysqli_query($conn, "SELECT * FROM health_logs $where_filter ORDER BY 
         <div class="max-w-7xl mx-auto p-5 sm:p-8 space-y-6 animate-page">
             <div>
                 <p class="text-xs font-semibold text-brand-600 uppercase tracking-wider">Pencatatan Harian</p>
-                <h1 class="font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Log Kesehatan</h1>
-                <p class="text-sm text-slate-500 mt-0.5">Input metrik harian untuk mendapatkan evaluasi otomatis sesuai standar referensi.</p>
+                <h1 class="font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Catat & Riwayat Metrik Kesehatan</h1>
+                <p class="text-sm text-slate-500 mt-0.5">Input pengukuran harian untuk evaluasi otomatis berdasarkan standar WHO & Kemenkes RI.</p>
             </div>
 
             <?php if ($sukses !== ''): ?>
@@ -199,10 +190,7 @@ $q_logs = mysqli_query($conn, "SELECT * FROM health_logs $where_filter ORDER BY 
             <?php if (!empty($errors)): ?>
                 <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs space-y-1">
                     <?php foreach ($errors as $err): ?>
-                        <div class="flex items-center gap-2">
-                            <i data-lucide="alert-circle" class="w-4 h-4 shrink-0"></i>
-                            <span><?= htmlspecialchars($err) ?></span>
-                        </div>
+                        <div>• <?= htmlspecialchars($err) ?></div>
                     <?php endforeach; ?>
                 </div>
             <?php endif; ?>
@@ -223,49 +211,39 @@ $q_logs = mysqli_query($conn, "SELECT * FROM health_logs $where_filter ORDER BY 
                         <input type="hidden" name="log_id" value="<?= (int) $edit_data['log_id'] ?>">
                     <?php endif; ?>
 
-                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Tanggal Pencatatan</label>
-                            <input type="date" name="tanggal_catat" value="<?= htmlspecialchars($edit_data['tanggal_catat'] ?? date('Y-m-d')) ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Jenis Metrik</label>
+                            <select name="metric_id" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+                                <option value="">Pilih metrik</option>
+                                <?php foreach ($daftar_metrik as $m): ?>
+                                    <option value="<?= (int) $m['metric_id'] ?>" <?= ((int) ($edit_data['metric_id'] ?? 0) === (int) $m['metric_id']) ? 'selected' : '' ?>>
+                                        <?= htmlspecialchars($m['nama_metrik']) ?> (<?= htmlspecialchars($m['satuan']) ?>)
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
                         </div>
 
                         <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Berat Badan (kg)</label>
-                            <input type="number" step="0.1" name="berat_badan" placeholder="Contoh: 62.5" value="<?= htmlspecialchars($edit_data['berat_badan'] ?? '') ?>" class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Nilai Pengukuran</label>
+                            <input type="number" step="0.01" name="nilai" placeholder="Contoh: 62.5 atau 118" value="<?= htmlspecialchars($edit_data['nilai'] ?? '') ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
                         </div>
 
                         <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Tekanan Sistolik (mmHg)</label>
-                            <input type="number" name="tekanan_sistolik" placeholder="Contoh: 118" value="<?= htmlspecialchars($edit_data['tekanan_sistolik'] ?? '') ?>" class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
-                        </div>
-
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Tekanan Diastolik (mmHg)</label>
-                            <input type="number" name="tekanan_diastolik" placeholder="Contoh: 76" value="<?= htmlspecialchars($edit_data['tekanan_diastolik'] ?? '') ?>" class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
-                        </div>
-
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Gula Darah (mg/dL)</label>
-                            <input type="number" step="0.1" name="gula_darah" placeholder="Contoh: 98" value="<?= htmlspecialchars($edit_data['gula_darah'] ?? '') ?>" class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
-                        </div>
-
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Durasi Tidur (jam)</label>
-                            <input type="number" step="0.1" name="durasi_tidur" placeholder="Contoh: 7.5" value="<?= htmlspecialchars($edit_data['durasi_tidur'] ?? '') ?>" class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
-                        </div>
-
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Konsumsi Air (liter)</label>
-                            <input type="number" step="0.1" name="konsumsi_air" placeholder="Contoh: 2.2" value="<?= htmlspecialchars($edit_data['konsumsi_air'] ?? '') ?>" class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
-                        </div>
-
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Catatan Harian</label>
-                            <input type="text" name="catatan_harian" placeholder="Aktivitas / kondisi hari ini" value="<?= htmlspecialchars($edit_data['catatan_harian'] ?? '') ?>" class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+                            <label class="block text-xs font-semibold text-slate-700 mb-1.5">Waktu Pengukuran</label>
+                            <?php
+                            $default_dt = $edit_data ? date('Y-m-d\TH:i', strtotime($edit_data['waktu_catat'])) : date('Y-m-d\TH:i');
+                            ?>
+                            <input type="datetime-local" name="waktu_catat" value="<?= htmlspecialchars($default_dt) ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
                         </div>
                     </div>
 
-                    <div class="pt-2">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1.5">Catatan Tambahan (Opsional)</label>
+                        <input type="text" name="catatan" placeholder="Contoh: Sebelum sarapan, setelah olahraga ringan" value="<?= htmlspecialchars($edit_data['catatan'] ?? '') ?>" class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+                    </div>
+
+                    <div class="pt-1">
                         <button type="submit" class="btn-smooth inline-flex items-center gap-2 px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold rounded-xl shadow-md shadow-brand-600/20 cursor-pointer">
                             <i data-lucide="save" class="w-4 h-4"></i>
                             <span><?= $edit_data ? 'Simpan Perubahan' : 'Simpan Catatan' ?></span>
@@ -275,16 +253,17 @@ $q_logs = mysqli_query($conn, "SELECT * FROM health_logs $where_filter ORDER BY 
             </div>
 
             <div class="soft-card p-6">
-                <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-5">
-                    <h2 class="font-display text-lg font-bold text-slate-900">Riwayat Catatan Kesehatan</h2>
-                    <form method="GET" action="logs.php" class="flex flex-wrap items-center gap-2">
-                        <input type="date" name="mulai" value="<?= htmlspecialchars($filter_mulai) ?>" class="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg">
-                        <span class="text-xs text-slate-400">s/d</span>
-                        <input type="date" name="selesai" value="<?= htmlspecialchars($filter_selesai) ?>" class="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg">
-                        <button type="submit" class="px-3.5 py-1.5 bg-slate-800 text-white text-xs font-semibold rounded-lg hover:bg-slate-900 cursor-pointer">Filter</button>
-                        <?php if ($filter_mulai !== '' || $filter_selesai !== ''): ?>
-                            <a href="logs.php" class="px-3 py-1.5 text-xs text-slate-500 hover:text-slate-800">Reset</a>
-                        <?php endif; ?>
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-5">
+                    <h2 class="font-display text-lg font-bold text-slate-900">Riwayat Pengukuran</h2>
+                    <form method="GET" action="logs.php" class="flex items-center gap-2">
+                        <select name="metric_id" onchange="this.form.submit()" class="px-3.5 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
+                            <option value="0">Semua Metrik</option>
+                            <?php foreach ($daftar_metrik as $m): ?>
+                                <option value="<?= (int) $m['metric_id'] ?>" <?= $filter_metric === (int) $m['metric_id'] ? 'selected' : '' ?>>
+                                    <?= htmlspecialchars($m['nama_metrik']) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
                     </form>
                 </div>
 
@@ -292,12 +271,9 @@ $q_logs = mysqli_query($conn, "SELECT * FROM health_logs $where_filter ORDER BY 
                     <table class="w-full text-left border-collapse">
                         <thead>
                             <tr class="border-b border-slate-200 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                                <th class="py-3 px-3">Tanggal</th>
-                                <th class="py-3 px-3">Berat / IMT</th>
-                                <th class="py-3 px-3">Tekanan Darah</th>
-                                <th class="py-3 px-3">Gula Darah</th>
-                                <th class="py-3 px-3">Tidur</th>
-                                <th class="py-3 px-3">Air</th>
+                                <th class="py-3 px-3">Waktu Catat</th>
+                                <th class="py-3 px-3">Metrik</th>
+                                <th class="py-3 px-3">Nilai</th>
                                 <th class="py-3 px-3">Catatan</th>
                                 <th class="py-3 px-3 text-right">Aksi</th>
                             </tr>
@@ -305,18 +281,24 @@ $q_logs = mysqli_query($conn, "SELECT * FROM health_logs $where_filter ORDER BY 
                         <tbody class="divide-y divide-slate-100 text-sm">
                             <?php if (mysqli_num_rows($q_logs) > 0): ?>
                                 <?php while ($row = mysqli_fetch_assoc($q_logs)): ?>
-                                    <?php $imt_row = ($row['berat_badan'] !== null && $tinggi_m > 0) ? round((float) $row['berat_badan'] / ($tinggi_m * $tinggi_m), 1) : null; ?>
                                     <tr class="hover:bg-slate-50/80 transition-colors">
-                                        <td class="py-3.5 px-3 font-semibold text-slate-800 whitespace-nowrap"><?= date('d M Y', strtotime($row['tanggal_catat'])) ?></td>
-                                        <td class="py-3.5 px-3 whitespace-nowrap">
-                                            <?= $row['berat_badan'] !== null ? number_format((float) $row['berat_badan'], 1) . ' kg' : '-' ?>
-                                            <?= $imt_row !== null ? '<span class="ml-1 text-xs text-brand-700 font-semibold">(' . $imt_row . ')</span>' : '' ?>
+                                        <td class="py-3.5 px-3 font-medium text-slate-700 whitespace-nowrap">
+                                            <?= date('d M Y, H:i', strtotime($row['waktu_catat'])) ?>
                                         </td>
-                                        <td class="py-3.5 px-3 whitespace-nowrap"><?= $row['tekanan_sistolik'] !== null ? $row['tekanan_sistolik'] . '/' . $row['tekanan_diastolik'] . ' mmHg' : '-' ?></td>
-                                        <td class="py-3.5 px-3 whitespace-nowrap"><?= $row['gula_darah'] !== null ? number_format((float) $row['gula_darah'], 0) . ' mg/dL' : '-' ?></td>
-                                        <td class="py-3.5 px-3 whitespace-nowrap"><?= $row['durasi_tidur'] !== null ? number_format((float) $row['durasi_tidur'], 1) . ' jam' : '-' ?></td>
-                                        <td class="py-3.5 px-3 whitespace-nowrap"><?= $row['konsumsi_air'] !== null ? number_format((float) $row['konsumsi_air'], 1) . ' L' : '-' ?></td>
-                                        <td class="py-3.5 px-3 text-xs text-slate-500 max-w-xs truncate"><?= htmlspecialchars($row['catatan_harian'] ?: '-') ?></td>
+                                        <td class="py-3.5 px-3 font-semibold text-slate-900">
+                                            <?= htmlspecialchars($row['nama_metrik']) ?>
+                                        </td>
+                                        <td class="py-3.5 px-3 whitespace-nowrap">
+                                            <span class="font-bold text-brand-700"><?= (float) $row['nilai'] ?></span>
+                                            <span class="text-xs text-slate-400"><?= htmlspecialchars($row['satuan']) ?></span>
+                                            <?php if ($row['kode_metrik'] === 'WEIGHT' && $tinggi_m > 0): ?>
+                                                <?php $imt_r = round((float) $row['nilai'] / ($tinggi_m * $tinggi_m), 1); ?>
+                                                <span class="ml-1.5 px-2 py-0.5 rounded-md bg-brand-50 text-brand-700 text-[11px] font-semibold">IMT <?= $imt_r ?></span>
+                                            <?php endif; ?>
+                                        </td>
+                                        <td class="py-3.5 px-3 text-xs text-slate-500 max-w-xs truncate">
+                                            <?= htmlspecialchars($row['catatan'] ?: '-') ?>
+                                        </td>
                                         <td class="py-3.5 px-3 text-right whitespace-nowrap">
                                             <div class="inline-flex items-center gap-1.5">
                                                 <a href="logs.php?edit=<?= (int) $row['log_id'] ?>" class="p-1.5 rounded-lg text-slate-500 hover:text-brand-600 hover:bg-brand-50 transition-colors" title="Edit">
@@ -335,7 +317,7 @@ $q_logs = mysqli_query($conn, "SELECT * FROM health_logs $where_filter ORDER BY 
                                 <?php endwhile; ?>
                             <?php else: ?>
                                 <tr>
-                                    <td colspan="8" class="py-8 text-center text-xs text-slate-400">Belum ada catatan log kesehatan yang sesuai.</td>
+                                    <td colspan="5" class="py-10 text-center text-xs text-slate-400">Belum ada riwayat catatan kesehatan.</td>
                                 </tr>
                             <?php endif; ?>
                         </tbody>

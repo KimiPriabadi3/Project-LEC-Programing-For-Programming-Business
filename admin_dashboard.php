@@ -2,20 +2,26 @@
 session_start();
 require_once 'config/koneksi.php';
 
-if (!isset($_SESSION['user_id']) \vert{}\vert{}$_SESSION['role'] !== 'admin') {
+if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
     header("Location: login.php");
     exit;
 }
 
 $total_user = (int) mysqli_fetch_assoc(mysqli_query($conn, "SELECT COUNT(*) AS jml FROM users WHERE role = 'user'"))['jml'];
 $user_aktif = (int) mysqli_fetch_assoc(mysqli_query($conn, "SELECT COUNT(*) AS jml FROM users WHERE role = 'user' AND status_akun = 'aktif'"))['jml'];
-$user_nonaktif = $total_user -$user_aktif;
+$user_nonaktif = $total_user - $user_aktif;
 $total_logs = (int) mysqli_fetch_assoc(mysqli_query($conn, "SELECT COUNT(*) AS jml FROM health_logs"))['jml'];
-$total_refs = (int) mysqli_fetch_assoc(mysqli_query($conn, "SELECT COUNT(*) AS jml FROM health_references"))['jml'];
+$total_refs = (int) mysqli_fetch_assoc(mysqli_query($conn, "SELECT COUNT(*) AS jml FROM reference_ranges"))['jml'];
 $total_alerts = (int) mysqli_fetch_assoc(mysqli_query($conn, "SELECT COUNT(*) AS jml FROM alerts"))['jml'];
 
-$q_recent_users = mysqli_query($conn, "SELECT nama_lengkap, email, jenis_kelamin, status_akun, dibuat_pada FROM users WHERE role = 'user' ORDER BY user_id DESC LIMIT 5");
-$q_recent_refs = mysqli_query($conn, "SELECT jenis_metrik, batas_bawah, batas_atas, satuan, sumber_referensi FROM health_references ORDER BY reference_id DESC LIMIT 5");
+$q_recent_users = mysqli_query($conn, "SELECT nama_lengkap, email, jenis_kelamin, status_akun, created_at FROM users WHERE role = 'user' ORDER BY user_id DESC LIMIT 5");
+$q_recent_refs = mysqli_query(
+    $conn,
+    "SELECT rr.nilai_min, rr.nilai_maks, rr.sumber, mt.nama_metrik, mt.satuan
+     FROM reference_ranges rr
+     JOIN metric_types mt ON rr.metric_id = mt.metric_id
+     ORDER BY rr.range_id DESC LIMIT 5"
+);
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -120,7 +126,7 @@ $q_recent_refs = mysqli_query($conn, "SELECT jenis_metrik, batas_bawah, batas_at
                                                     <?= ucfirst($u['status_akun']) ?>
                                                 </span>
                                             </td>
-                                            <td class="py-3 px-3 text-right text-slate-500"><?= date('d M Y', strtotime($u['dibuat_pada'])) ?></td>
+                                            <td class="py-3 px-3 text-right text-slate-500"><?= date('d M Y', strtotime($u['created_at'])) ?></td>
                                         </tr>
                                     <?php endwhile; ?>
                                 <?php else: ?>
@@ -142,11 +148,11 @@ $q_recent_refs = mysqli_query($conn, "SELECT jenis_metrik, batas_bawah, batas_at
                         <?php while ($r = mysqli_fetch_assoc($q_recent_refs)): ?>
                             <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-3">
                                 <div>
-                                    <span class="text-xs font-bold text-slate-800 capitalize block"><?= str_replace('_', ' ', htmlspecialchars($r['jenis_metrik'])) ?></span>
-                                    <span class="text-[11px] text-slate-500"><?= htmlspecialchars($r['sumber_referensi']) ?></span>
+                                    <span class="text-xs font-bold text-slate-800 block"><?= htmlspecialchars($r['nama_metrik']) ?></span>
+                                    <span class="text-[11px] text-slate-500"><?= htmlspecialchars($r['sumber']) ?></span>
                                 </div>
                                 <span class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-brand-700 whitespace-nowrap">
-                                    <?= $r['batas_bawah'] ?>–<?= $r['batas_atas'] ?> <?= htmlspecialchars($r['satuan']) ?>
+                                    <?= $r['nilai_min'] ?>–<?= $r['nilai_maks'] ?> <?= htmlspecialchars($r['satuan']) ?>
                                 </span>
                             </div>
                         <?php endwhile; ?>
