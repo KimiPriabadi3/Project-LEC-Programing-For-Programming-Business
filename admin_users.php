@@ -1,52 +1,43 @@
 <?php
+session_start();
 require_once 'config/koneksi.php';
-require_once 'includes/auth_guard.php';
-wajib_login('admin');
+
+if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'admin') {
+    header("Location: login.php");
+    exit;
+}
 
 $sukses = '';
-$errors = [];
 
-if (isset($_GET['toggle'])) {
-    $uid = (int) $_GET['toggle'];
-    $q_cek = mysqli_query($conn, "SELECT status_akun FROM users WHERE user_id = $uid AND role = 'user' LIMIT 1");
-    $u = mysqli_fetch_assoc($q_cek);
-
-    if ($u) {
-        $status_baru = $u['status_akun'] === 'aktif' ? 'nonaktif' : 'aktif';
-        $stmt = mysqli_prepare($conn, "UPDATE users SET status_akun = ? WHERE user_id = ?");
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $uid = (int) ($_POST['user_id'] ?? 0);
+    $status_baru = $_POST['status_baru'] ?? '';
+    if ($uid > 0 && in_array($status_baru, ['aktif', 'nonaktif'])) {
+        $stmt = mysqli_prepare($conn, "UPDATE users SET status_akun = ? WHERE user_id = ? AND role = 'user'");
         mysqli_stmt_bind_param($stmt, "si", $status_baru, $uid);
         if (mysqli_stmt_execute($stmt)) {
-            $sukses = "Status akun pengguna berhasil diubah menjadi " . strtoupper($status_baru) . ".";
+            $sukses = "Status akun pengguna berhasil diperbarui menjadi " . $status_baru . ".";
         }
         mysqli_stmt_close($stmt);
     }
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['reset_user_id'])) {
-    $uid = (int) $_POST['reset_user_id'];
-    $pass_baru = $_POST['password_baru'] ?? '';
+$cari = trim($_GET['cari'] ?? '');
+$status_filter = $_GET['status'] ?? '';
 
-    if (strlen($pass_baru) < 8) {
-        $errors[] = "Kata sandi baru untuk reset minimal harus 8 karakter.";
-    } else {
-        $hash = password_hash($pass_baru, PASSWORD_DEFAULT);
-        $stmt = mysqli_prepare($conn, "UPDATE users SET password_hash = ? WHERE user_id = ? AND role = 'user'");
-        mysqli_stmt_bind_param($stmt, "si", $hash, $uid);
-        if (mysqli_stmt_execute($stmt) && mysqli_stmt_affected_rows($stmt) > 0) {
-            $sukses = "Kata sandi pengguna berhasil direset.";
-        } else {
-            $errors[] = "Gagal mereset kata sandi pengguna.";
-        }
-        mysqli_stmt_close($stmt);
-    }
+$where = "WHERE role = 'user'";
+if ($cari !== '') {
+    $esc = mysqli_real_escape_string($conn, $cari);
+    $where .= " AND (nama_lengkap LIKE '%$esc%' OR email LIKE '%$esc%')";
+}
+if ($status_filter === 'aktif' || $status_filter === 'nonaktif') {
+    $where .= " AND status_akun = '$status_filter'";
 }
 
 $q_users = mysqli_query(
     $conn,
-    "SELECT user_id, nama_lengkap, email, tanggal_lahir, jenis_kelamin, tinggi_badan, status_akun, created_at 
-     FROM users 
-     WHERE role = 'user' 
-     ORDER BY created_at DESC"
+    "SELECT u.*, (SELECT COUNT(*) FROM health_logs hl WHERE hl.user_id = u.user_id) AS jml_log
+     FROM users u $where ORDER BY u.user_id DESC"
 );
 ?>
 <!DOCTYPE html>
@@ -55,90 +46,109 @@ $q_users = mysqli_query(
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Manajemen Pengguna - Got’ ur Health!</title>
-    <link rel="stylesheet" href="style.css">
+    <?php include 'includes/ui_head.php'; ?>
 </head>
-<body>
-    <div class="app-layout">
-        <?php include 'includes/sidebar_admin.php'; ?>
+<body class="antialiased bg-slate-50 text-slate-900">
+    <?php include 'includes/sidebar_admin.php'; ?>
 
-        <main class="main-content">
-            <div class="page-header">
-                <div>
-                    <h1>Manajemen Akun Pengguna</h1>
-                    <p>Kelola status keaktifan akun dan bantuan reset kata sandi pengguna.</p>
-                </div>
+    <main class="lg:pl-64 min-h-screen">
+        <div class="max-w-7xl mx-auto p-5 sm:p-8 space-y-6 animate-page">
+            <div>
+                <p class="text-xs font-semibold text-brand-600 uppercase tracking-wider">Kontrol Akses</p>
+                <h1 class="font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Manajemen Pengguna</h1>
+                <p class="text-sm text-slate-500 mt-0.5">Kelola status aktivasi akun pengguna yang terdaftar pada sistem.</p>
             </div>
 
-            <?php if (!empty($errors)): ?>
-                <div class="alert-error">
-                    <ul>
-                        <?php foreach ($errors as $err): ?>
-                            <li><?= htmlspecialchars($err) ?></li>
-                        <?php endforeach; ?>
-                    </ul>
+            <?php if ($sukses !== ''): ?>
+                <div class="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center gap-2.5">
+                    <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-600"></i>
+                    <span><?= htmlspecialchars($sukses) ?></span>
                 </div>
             <?php endif; ?>
 
-            <?php if ($sukses !== ''): ?>
-                <div class="alert-success"><?= htmlspecialchars($sukses) ?></div>
-            <?php endif; ?>
+            <div class="soft-card p-6">
+                <form method="GET" action="admin_users.php" class="flex flex-col sm:flex-row gap-3 mb-6">
+                    <div class="relative flex-1">
+                        <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-3"></i>
+                        <input type="text" name="cari" value="<?= htmlspecialchars($cari) ?>" placeholder="Cari nama lengkap atau email..." class="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+                    </div>
+                    <select name="status" class="px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
+                        <option value="">Semua Status</option>
+                        <option value="aktif" <?= $status_filter === 'aktif' ? 'selected' : '' ?>>Aktif</option>
+                        <option value="nonaktif" <?= $status_filter === 'nonaktif' ? 'selected' : '' ?>>Nonaktif</option>
+                    </select>
+                    <button type="submit" class="btn-smooth px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl cursor-pointer">
+                        Terapkan
+                    </button>
+                    <?php if ($cari !== '' || $status_filter !== ''): ?>
+                        <a href="admin_users.php" class="px-4 py-2.5 text-sm text-slate-500 hover:text-slate-800 flex items-center justify-center">Reset</a>
+                    <?php endif; ?>
+                </form>
 
-            <div class="panel-card">
-                <h2>Daftar Pengguna Terdaftar</h2>
-                <div class="table-wrap">
-                    <table>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
                         <thead>
-                            <tr>
-                                <th>Nama Lengkap</th>
-                                <th>Email</th>
-                                <th>Usia / JK</th>
-                                <th>Tinggi Badan</th>
-                                <th>Status Akun</th>
-                                <th>Reset Sandi</th>
-                                <th>Aksi Status</th>
+                            <tr class="border-b border-slate-200 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                                <th class="py-3 px-3">Pengguna</th>
+                                <th class="py-3 px-3">Profil Fisik</th>
+                                <th class="py-3 px-3">Total Log</th>
+                                <th class="py-3 px-3">Status Akun</th>
+                                <th class="py-3 px-3 text-right">Aksi</th>
                             </tr>
                         </thead>
-                        <tbody>
-                            <?php if (mysqli_num_rows($q_users) === 0): ?>
-                                <tr>
-                                    <td colspan="7" style="text-align: center; color: #64748b;">Belum ada pengguna terdaftar.</td>
-                                </tr>
-                            <?php else: ?>
+                        <tbody class="divide-y divide-slate-100 text-sm">
+                            <?php if (mysqli_num_rows($q_users) > 0): ?>
                                 <?php while ($u = mysqli_fetch_assoc($q_users)): ?>
-                                    <tr>
-                                        <td><strong><?= htmlspecialchars($u['nama_lengkap']) ?></strong></td>
-                                        <td><?= htmlspecialchars($u['email']) ?></td>
-                                        <td><?= hitung_usia($u['tanggal_lahir']) ?> thn / <?= $u['jenis_kelamin'] ?></td>
-                                        <td><?= $u['tinggi_badan'] ?> cm</td>
-                                        <td>
-                                            <?php if ($u['status_akun'] === 'aktif'): ?>
-                                                <span class="badge-status status-normal">Aktif</span>
-                                            <?php else: ?>
-                                                <span class="badge-status status-danger">Nonaktif</span>
-                                            <?php endif; ?>
+                                    <?php
+                                        $usia_u = (new DateTime())->diff(new DateTime($u['tanggal_lahir']))->y;
+                                        $aktif = ($u['status_akun'] === 'aktif');
+                                    ?>
+                                    <tr class="hover:bg-slate-50/80 transition-colors">
+                                        <td class="py-3.5 px-3">
+                                            <span class="font-semibold text-slate-900 block"><?= htmlspecialchars($u['nama_lengkap']) ?></span>
+                                            <span class="text-xs text-slate-400"><?= htmlspecialchars($u['email']) ?></span>
                                         </td>
-                                        <td>
-                                            <form method="POST" action="admin_users.php" style="display: flex; gap: 6px;">
-                                                <input type="hidden" name="reset_user_id" value="<?= $u['user_id'] ?>">
-                                                <input type="text" name="password_baru" placeholder="Sandi baru (min 8)" style="padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px; width: 135px;" required>
-                                                <button type="submit" class="btn-primary" style="padding: 5px 10px; font-size: 12px;">Reset</button>
+                                        <td class="py-3.5 px-3 text-xs text-slate-600">
+                                            <?= $u['jenis_kelamin'] === 'L' ? 'Laki-laki' : 'Perempuan' ?> · <?= $usia_u ?> th · <?= number_format((float) $u['tinggi_badan'], 1) ?> cm
+                                        </td>
+                                        <td class="py-3.5 px-3 text-xs font-semibold text-slate-700">
+                                            <?= (int) $u['jml_log'] ?> catatan
+                                        </td>
+                                        <td class="py-3.5 px-3">
+                                            <span class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold <?= $aktif ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200' ?>">
+                                                <?= ucfirst($u['status_akun']) ?>
+                                            </span>
+                                        </td>
+                                        <td class="py-3.5 px-3 text-right">
+                                            <form method="POST" action="admin_users.php" class="inline">
+                                                <input type="hidden" name="user_id" value="<?= (int) $u['user_id'] ?>">
+                                                <?php if ($aktif): ?>
+                                                    <input type="hidden" name="status_baru" value="nonaktif">
+                                                    <button type="submit" onclick="return confirm('Nonaktifkan akun pengguna ini?')" class="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors cursor-pointer">
+                                                        Nonaktifkan
+                                                    </button>
+                                                <?php else: ?>
+                                                    <input type="hidden" name="status_baru" value="aktif">
+                                                    <button type="submit" class="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold transition-colors cursor-pointer">
+                                                        Aktifkan
+                                                    </button>
+                                                <?php endif; ?>
                                             </form>
-                                        </td>
-                                        <td>
-                                            <?php if ($u['status_akun'] === 'aktif'): ?>
-                                                <a href="admin_users.php?toggle=<?= $u['user_id'] ?>" class="btn-danger-sm" onclick="return confirm('Nonaktifkan akun pengguna ini?')">Nonaktifkan</a>
-                                            <?php else: ?>
-                                                <a href="admin_users.php?toggle=<?= $u['user_id'] ?>" class="btn-primary" style="padding: 5px 10px; font-size: 12px;">Aktifkan</a>
-                                            <?php endif; ?>
                                         </td>
                                     </tr>
                                 <?php endwhile; ?>
+                            <?php else: ?>
+                                <tr>
+                                    <td colspan="5" class="py-8 text-center text-xs text-slate-400">Tidak ada pengguna yang sesuai kriteria pencarian.</td>
+                                </tr>
                             <?php endif; ?>
                         </tbody>
                     </table>
                 </div>
             </div>
-        </main>
-    </div>
+        </div>
+    </main>
+
+    <script>lucide.createIcons();</script>
 </body>
 </html>

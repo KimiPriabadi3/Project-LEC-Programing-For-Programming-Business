@@ -1,114 +1,114 @@
 <?php
+session_start();
 require_once 'config/koneksi.php';
-require_once 'includes/auth_guard.php';
-wajib_login('user');
 
-$user_id = $_SESSION['user_id'];
+if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'user') {
+    header("Location: login.php");
+    exit;
+}
+
+$user_id = (int) $_SESSION['user_id'];
 $sukses = '';
 
-if (isset($_GET['baca'])) {
-    $aid = (int) $_GET['baca'];
-    $stmt = mysqli_prepare($conn, "UPDATE alerts SET is_read = 1 WHERE alert_id = ? AND user_id = ?");
-    mysqli_stmt_bind_param($stmt, "ii", $aid, $user_id);
-    mysqli_stmt_execute($stmt);
-    mysqli_stmt_close($stmt);
-    $sukses = "Peringatan ditandai sudah dibaca.";
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $aksi = $_POST['aksi'] ?? '';
+    if ($aksi === 'baca_satu') {
+        $aid = (int) ($_POST['alert_id'] ?? 0);
+        $stmt = mysqli_prepare($conn, "UPDATE alerts SET status_baca = 'sudah_dibaca' WHERE alert_id = ? AND user_id = ?");
+        mysqli_stmt_bind_param($stmt, "ii", $aid, $user_id);
+        mysqli_stmt_execute($stmt);
+        mysqli_stmt_close($stmt);
+        $sukses = "Notifikasi ditandai sudah dibaca.";
+    } elseif ($aksi === 'baca_semua') {
+        mysqli_query($conn, "UPDATE alerts SET status_baca = 'sudah_dibaca' WHERE user_id = $user_id");
+        $sukses = "Seluruh notifikasi telah ditandai sudah dibaca.";
+    }
 }
 
-if (isset($_GET['baca_semua'])) {
-    mysqli_query($conn, "UPDATE alerts SET is_read = 1 WHERE user_id = $user_id AND is_read = 0");
-    $sukses = "Semua peringatan telah ditandai sudah dibaca.";
-}
-
-$q_alerts = mysqli_query(
-    $conn,
-    "SELECT a.*, m.nama_metrik, h.nilai, m.satuan 
-     FROM alerts a 
-     JOIN health_logs h ON a.log_id = h.log_id 
-     JOIN metric_types m ON h.metric_id = m.metric_id 
-     WHERE a.user_id = $user_id 
-     ORDER BY a.is_read ASC, a.created_at DESC"
-);
+$q_alerts = mysqli_query($conn, "SELECT * FROM alerts WHERE user_id = $user_id ORDER BY FIELD(status_baca, 'belum_dibaca', 'sudah_dibaca'), waktu_dibuat DESC");
 ?>
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Pusat Peringatan - Got’ ur Health!</title>
-    <link rel="stylesheet" href="style.css">
+    <title>Peringatan Kesehatan - Got’ ur Health!</title>
+    <?php include 'includes/ui_head.php'; ?>
 </head>
-<body>
-    <div class="app-layout">
-        <?php include 'includes/sidebar_user.php'; ?>
+<body class="antialiased bg-slate-50 text-slate-900">
+    <?php include 'includes/sidebar_user.php'; ?>
 
-        <main class="main-content">
-            <div class="page-header">
+    <main class="lg:pl-64 min-h-screen">
+        <div class="max-w-5xl mx-auto p-5 sm:p-8 space-y-6 animate-page">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
-                    <h1>Pusat Peringatan Kesehatan</h1>
-                    <p>Notifikasi otomatis saat hasil pengukuran berada di luar batas referensi WHO / Kemenkes RI.</p>
+                    <p class="text-xs font-semibold text-brand-600 uppercase tracking-wider">Pemantauan Otomatis</p>
+                    <h1 class="font-display text-2xl sm:text-3xl font-bold text-slate-900 mt-1">Pusat Peringatan Kesehatan</h1>
+                    <p class="text-sm text-slate-500 mt-0.5">Notifikasi otomatis saat nilai log melewati ambang referensi WHO & Kemenkes RI.</p>
                 </div>
-                <a href="alerts.php?baca_semua=1" class="btn-primary">Tandai Semua Dibaca</a>
+
+                <form method="POST" action="alerts.php">
+                    <input type="hidden" name="aksi" value="baca_semua">
+                    <button type="submit" class="btn-smooth px-4 py-2 bg-white hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 rounded-xl shadow-2xs cursor-pointer">
+                        Tandai Semua Sudah Dibaca
+                    </button>
+                </form>
             </div>
 
             <?php if ($sukses !== ''): ?>
-                <div class="alert-success"><?= htmlspecialchars($sukses) ?></div>
+                <div class="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center gap-2.5">
+                    <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-600"></i>
+                    <span><?= htmlspecialchars($sukses) ?></span>
+                </div>
             <?php endif; ?>
 
-            <div class="panel-card">
-                <h2>Riwayat Peringatan</h2>
-                <div class="table-wrap">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th>Waktu</th>
-                                <th>Metrik</th>
-                                <th>Kategori</th>
-                                <th>Pesan Peringatan</th>
-                                <th>Status</th>
-                                <th>Aksi</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php if (mysqli_num_rows($q_alerts) === 0): ?>
-                                <tr>
-                                    <td colspan="6" style="text-align: center; color: #64748b;">Tidak ada peringatan. Semua catatan metrik berada dalam rentang normal.</td>
-                                </tr>
-                            <?php else: ?>
-                                <?php while ($al = mysqli_fetch_assoc($q_alerts)): ?>
-                                    <tr>
-                                        <td><?= date('d M Y, H:i', strtotime($al['created_at'])) ?></td>
-                                        <td><strong><?= htmlspecialchars($al['nama_metrik']) ?></strong></td>
-                                        <td>
-                                            <?php if ($al['kategori'] === 'terlalu_tinggi'): ?>
-                                                <span class="badge-status status-danger">Terlalu Tinggi</span>
-                                            <?php else: ?>
-                                                <span class="badge-status status-warning">Terlalu Rendah</span>
-                                            <?php endif; ?>
-                                        </td>
-                                        <td><?= htmlspecialchars($al['pesan']) ?></td>
-                                        <td>
-                                            <?php if ((int) $al['is_read'] === 0): ?>
-                                                <span class="badge-status status-danger">Belum Dibaca</span>
-                                            <?php else: ?>
-                                                <span class="badge-status status-empty">Sudah Dibaca</span>
-                                            <?php endif; ?>
-                                        </td>
-                                        <td>
-                                            <?php if ((int) $al['is_read'] === 0): ?>
-                                                <a href="alerts.php?baca=<?= $al['alert_id'] ?>" class="btn-primary" style="padding: 5px 10px; font-size: 12px;">Tandai Dibaca</a>
-                                            <?php else: ?>
-                                                -
-                                            <?php endif; ?>
-                                        </td>
-                                    </tr>
-                                <?php endwhile; ?>
+            <div class="space-y-3">
+                <?php if (mysqli_num_rows($q_alerts) > 0): ?>
+                    <?php while ($al = mysqli_fetch_assoc($q_alerts)): ?>
+                        <?php $baru = ($al['status_baca'] === 'belum_dibaca'); ?>
+                        <div class="soft-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 <?= $baru ? 'border-l-4 border-l-rose-500 bg-rose-50/30' : 'opacity-80' ?>">
+                            <div class="flex items-start gap-3.5">
+                                <div class="w-10 h-10 rounded-xl <?= $baru ? 'bg-rose-100 text-rose-600' : 'bg-slate-100 text-slate-500' ?> flex items-center justify-center shrink-0 mt-0.5">
+                                    <i data-lucide="<?= $baru ? 'alert-triangle' : 'bell-ring' ?>" class="w-5 h-5"></i>
+                                </div>
+                                <div>
+                                    <div class="flex items-center gap-2 mb-1">
+                                        <span class="text-xs font-bold uppercase tracking-wider text-slate-700">
+                                            <?= str_replace('_', ' ', htmlspecialchars($al['jenis_metrik'])) ?>
+                                        </span>
+                                        <?php if ($baru): ?>
+                                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500 text-white">Baru</span>
+                                        <?php endif; ?>
+                                    </div>
+                                    <p class="text-sm text-slate-800 leading-relaxed"><?= htmlspecialchars($al['pesan_peringatan']) ?></p>
+                                    <span class="text-[11px] text-slate-400 mt-1.5 block"><?= date('d M Y, H:i', strtotime($al['waktu_dibuat'])) ?> WIB</span>
+                                </div>
+                            </div>
+
+                            <?php if ($baru): ?>
+                                <form method="POST" action="alerts.php" class="shrink-0">
+                                    <input type="hidden" name="aksi" value="baca_satu">
+                                    <input type="hidden" name="alert_id" value="<?= (int) $al['alert_id'] ?>">
+                                    <button type="submit" class="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 transition-colors cursor-pointer">
+                                        Tandai Dibaca
+                                    </button>
+                                </form>
                             <?php endif; ?>
-                        </tbody>
-                    </table>
-                </div>
+                        </div>
+                    <?php endwhile; ?>
+                <?php else: ?>
+                    <div class="soft-card p-12 text-center space-y-2">
+                        <div class="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+                            <i data-lucide="shield-check" class="w-6 h-6"></i>
+                        </div>
+                        <h3 class="font-display font-bold text-slate-800">Tidak Ada Peringatan Aktif</h3>
+                        <p class="text-xs text-slate-500">Seluruh catatan metrik kesehatanmu masih berada di dalam batas normal.</p>
+                    </div>
+                <?php endif; ?>
             </div>
-        </main>
-    </div>
+        </div>
+    </main>
+
+    <script>lucide.createIcons();</script>
 </body>
 </html>
