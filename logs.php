@@ -365,3 +365,61 @@ $q_logs = mysqli_query(
                                         </td>
                                         <td class="py-3.5 px-3 text-right whitespace-nowrap">
                                             <div class="inline-flex items-center gap-1.5">
+                                                <a href="logs.php?edit=<?= (int) $row['log_id'] ?>" class="p-1.5 rounded-lg text-slate-500 hover:text-brand-600 hover:bg-brand-50 transition-colors" title="Edit">
+                                                    <i data-lucide="pencil" class="w-4 h-4"></i>
+                                                </a>
+                                                <form method="POST" action="logs.php" onsubmit="return confirm('Hapus catatan kesehatan ini?')" class="inline">
+                                                    <input type="hidden" name="aksi" value="hapus">
+                                                    <input type="hidden" name="log_id" value="<?= (int) $row['log_id'] ?>">
+                                                    <button type="submit" class="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer" title="Hapus">
+                                                        <i data-lucide="trash-2" class="w-4 h-4"></i>
+                                                    </button>
+                                                </form>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                <?php endwhile; ?>
+                            <?php else: ?>
+                                <tr>
+                                    <td colspan="5" class="py-10 text-center text-xs text-slate-400">Belum ada riwayat catatan kesehatan.</td>
+                                </tr>
+                            <?php endif; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        lucide.createIcons();
+
+        function perbaruiSatuanInput() {
+            const select = document.getElementById('selectMetrik');
+            const opt = select.options[select.selectedIndex];
+            const satuan = opt.getAttribute('data-satuan') || '-';
+            const contoh = opt.getAttribute('data-contoh') || '';
+            const hint = opt.getAttribute('data-hint') || '';
+
+            const badge = document.getElementById('badgeSatuan');
+            const input = document.getElementById('inputNilai');
+            const label = document.getElementById('labelNilai');
+            const hintEl = document.getElementById('hintStandar');
+
+            badge.textContent = satuan;
+            input.placeholder = contoh;
+            hintEl.textContent = hint;
+
+            if (satuan !== '-') {
+                badge.className = 'absolute right-2.5 px-2.5 py-1 rounded-lg bg-brand-50 border border-brand-200 text-brand-700 text-xs font-bold pointer-events-none';
+                label.textContent = 'Nilai Pengukuran (' + satuan + ')';
+            } else {
+                badge.className = 'absolute right-2.5 px-2.5 py-1 rounded-lg bg-slate-200/80 text-slate-700 text-xs font-bold pointer-events-none';
+                label.textContent = 'Nilai Pengukuran';
+            }
+        }
+
+        perbaruiSatuanInput();
+    </script>
+</body>
+</html>
