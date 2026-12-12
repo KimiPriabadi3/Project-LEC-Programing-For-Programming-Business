@@ -22,6 +22,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     if ($tgl === '') {
         $errors[] = "Tanggal lahir wajib diisi.";
+    } else {
+        $min_tgl = date('Y-m-d', strtotime('-120 years'));
+        $max_tgl = date('Y-m-d', strtotime('-10 years'));
+        if ($tgl < $min_tgl or $tgl > $max_tgl) {
+            $errors[] = "Tanggal lahir harus berada di antara tahun " . date('Y', strtotime($min_tgl)) . " hingga " . date('Y', strtotime($max_tgl)) . ".";
+        }
     }
     if ($jk !== 'L' && $jk !== 'P') {
         $errors[] = "Jenis kelamin tidak valid.";

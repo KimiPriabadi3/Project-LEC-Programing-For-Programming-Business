@@ -18,6 +18,9 @@ $tanggal_lahir = '';
 $jenis_kelamin = '';
 $tinggi_badan = '';
 
+$min_tgl_batas = date('Y-m-d', strtotime('-120 years'));
+$max_tgl_batas = date('Y-m-d', strtotime('-18 years'));
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $nama = trim($_POST['nama_lengkap'] ?? '');
     $email = trim($_POST['email'] ?? '');
@@ -29,7 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($nama === '') {
         $errors[] = "Nama lengkap wajib diisi.";
-    } elseif (strlen($nama) < 3 || strlen($nama) > 100) {
+    } elseif (strlen($nama) < 3 or strlen($nama) > 100) {
         $errors[] = "Nama lengkap harus antara 3 sampai 100 karakter.";
     }
 
@@ -63,25 +66,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $tgl_obj = DateTime::createFromFormat('Y-m-d', $tanggal_lahir);
         $hari_ini = new DateTime();
-        if (!$tgl_obj || $tgl_obj->format('Y-m-d') !== $tanggal_lahir) {
+        if (!$tgl_obj or $tgl_obj->format('Y-m-d') !== $tanggal_lahir) {
             $errors[] = "Format tanggal lahir tidak valid.";
         } elseif ($tgl_obj > $hari_ini) {
             $errors[] = "Tanggal lahir tidak boleh melebihi hari ini.";
         } else {
             $usia = $hari_ini->diff($tgl_obj)->y;
-            if ($usia < 18) {
-                $errors[] = "Aplikasi ini ditujukan untuk pengguna berusia minimal 18 tahun.";
+            if ($usia < 18 or $usia > 120) {
+                $errors[] = "Usia pengguna harus berada di antara 18 hingga 120 tahun.";
             }
         }
     }
 
-    if ($jenis_kelamin !== 'L' && $jenis_kelamin !== 'P') {
+    if ($jenis_kelamin !== 'L' and $jenis_kelamin !== 'P') {
         $errors[] = "Silakan pilih jenis kelamin yang valid.";
     }
 
     if ($tinggi_badan === '') {
         $errors[] = "Tinggi badan wajib diisi.";
-    } elseif (!is_numeric($tinggi_badan) || $tinggi_badan < 100 || $tinggi_badan > 250) {
+    } elseif (!is_numeric($tinggi_badan) or $tinggi_badan < 100 or $tinggi_badan > 250) {
         $errors[] = "Tinggi badan harus berupa angka antara 100 cm hingga 250 cm.";
     }
 
@@ -207,7 +210,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                             <label for="tanggal_lahir" class="block text-xs font-semibold text-slate-700 mb-1.5">Tanggal Lahir</label>
-                            <input type="date" id="tanggal_lahir" name="tanggal_lahir" value="<?= htmlspecialchars($tanggal_lahir) ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-all" />
+                            <input type="date" id="tanggal_lahir" name="tanggal_lahir" min="<?= $min_tgl_batas ?>" max="<?= $max_tgl_batas ?>" value="<?= htmlspecialchars($tanggal_lahir) ?>" required class="w-full px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-all" />
                         </div>
 
                         <div>
